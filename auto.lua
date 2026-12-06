@@ -1,4 +1,4 @@
--- Vital X Mini: Obby + Wheel farm, 15s server hop
+-- Vital X Mini: Obby + Wheel farm, 15s server hop (with backoff on failure)
 -- Standalone script. Does not touch or load your main VitalX.lua / Combat.lua.
 
 local Players = game:GetService("Players")
@@ -163,24 +163,40 @@ local function spinAttempt()
 	end
 end
 
------------------------------------------------------------- Server hop every CFG.HopSeconds (requested; may be throttled by Roblox at this rate)
+------------------------------------------------------------ Server hop every CFG.HopSeconds, with backoff on failure
+local consecutiveFailures = 0
+
 local function serverHop()
 	local url = "https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?sortOrder=Asc&limit=100"
 	local ok, body = pcall(function() return game:HttpGet(url) end)
-	if not ok then log("Couldn't get the server list: " .. tostring(body)) return end
+	if not ok then
+		consecutiveFailures += 1
+		log("Server list request FAILED (" .. consecutiveFailures .. " in a row): " .. tostring(body))
+		return
+	end
 	local decodeOk, data = pcall(HttpService.JSONDecode, HttpService, body)
-	if not decodeOk then log("Server list didn't decode") return end
+	if not decodeOk then
+		consecutiveFailures += 1
+		log("Server list didn't decode (" .. consecutiveFailures .. " in a row) - likely got an error page back, not JSON")
+		return
+	end
 	local servers = {}
 	for _, s in ipairs(data.data or {}) do
 		if s.id ~= game.JobId and s.playing < s.maxPlayers then table.insert(servers, s.id) end
 	end
-	if #servers == 0 then log("No other servers to hop to right now") return end
+	if #servers == 0 then
+		log("No other servers to hop to right now")
+		return
+	end
+	consecutiveFailures = 0
 	log("Hopping servers...")
-	queueNextRun()
+	local how = queueNextRun()
+	log("queue_on_teleport result: " .. tostring(how))
 	TeleportService:TeleportToPlaceInstance(game.PlaceId, servers[math.random(#servers)], LocalPlayer)
 end
 
 track(TeleportService.TeleportInitFailed:Connect(function(_, result, errMsg)
+	consecutiveFailures += 1
 	log("Teleport failed (" .. tostring(result) .. "): " .. tostring(errMsg) .. " - will try again next cycle")
 end))
 
@@ -204,10 +220,14 @@ end)
 
 task.spawn(function()
 	while alive do
-		task.wait(CFG.HopSeconds)
+		local waitTime = CFG.HopSeconds + math.min(consecutiveFailures * 5, 60) -- back off up to +60s after repeated failures
+		if consecutiveFailures > 0 then
+			log("Backing off - waiting " .. waitTime .. "s before next hop attempt (" .. consecutiveFailures .. " failures so far)")
+		end
+		task.wait(waitTime)
 		if alive then serverHop() end
 	end
 end)
 
-log("Running: Auto Obby, Auto Wheel, hopping every " .. CFG.HopSeconds .. "s")
+log("Running: Auto Obby, Auto Wheel, hopping every " .. CFG.HopSeconds .. "s (with backoff on failure)")
 installAutoExec()
