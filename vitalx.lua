@@ -2989,6 +2989,9 @@ track(GuiService.ErrorMessageChanged:Connect(function(msg)
 	end
 end))
 
+local autoExecToggle
+local AUTOEXEC_FILE = "autoexec/swit.txt"
+
 Settings:Section("Server")
 Settings:Toggle({Name = "Auto Rejoin If Kicked", Flag = "AutoRejoin", Callback = function(v) autoRejoin = v end})
 Settings:Button("Rejoin", rejoin)
