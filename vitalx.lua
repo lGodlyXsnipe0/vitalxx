@@ -2314,6 +2314,42 @@ Tools:Button("Clear Waypoints", function()
 end)
 end -- Tools
 
+---------------------------------------------------------------- Combat (loaded from GitHub)
+do
+	local COMBAT_URL = "https://raw.githubusercontent.com/lGodlyXsnipe0/vitalxx/main/Combat.lua"
+	local COMBAT_FILE = FOLDER .. "/Combat.lua" -- optional local fallback
+
+	local VX = {
+		CreateTab = CreateTab, Notify = Notify, track = track, onUnload = onUnload, new = new,
+		Theme = Theme, getRoot = getRoot, getHumanoid = getHumanoid,
+		isAlive = function() return alive end,
+	}
+
+	local src
+	local okGet, body = pcall(function() return game:HttpGet(COMBAT_URL) end)
+	if okGet and type(body) == "string" and #body > 0 then
+		src = body
+	elseif canFiles and isfile(COMBAT_FILE) then
+		src = readfile(COMBAT_FILE)
+	end
+
+	if not src then
+		Notify("Combat.lua could not be loaded (check the GitHub link)", 5)
+	else
+		local fn, compileErr = loadstring(src, "=VitalX_Combat")
+		if not fn then
+			warn("[VitalX] Combat.lua syntax error: " .. tostring(compileErr))
+			Notify("Combat.lua has a syntax error - see F9", 5)
+		else
+			local ok, err = pcall(fn, VX)
+			if not ok then
+				warn("[VitalX] Combat tab failed: " .. tostring(err))
+				Notify("Combat tab failed to load - see F9", 5)
+			end
+		end
+	end
+end
+
 local Settings = CreateTab("⚙  Settings")
 
 local autoRejoin = false
