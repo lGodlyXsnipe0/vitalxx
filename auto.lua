@@ -1,10 +1,9 @@
--- Vital X Mini: Obby + Wheel farm, auto teleport to a 3rd spot, 15s server hop
+-- Vital X Mini: Obby + Wheel farm, 15s server hop
 -- Standalone script. Does not touch or load your main VitalX.lua / Combat.lua.
 
 local Players = game:GetService("Players")
 local HttpService = game:GetService("HttpService")
 local TeleportService = game:GetService("TeleportService")
-local TweenService = game:GetService("TweenService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local LocalPlayer = Players.LocalPlayer
 
@@ -21,7 +20,7 @@ local function track(c) table.insert(conns, c) return c end
 local function log(t) print("[VX-Mini] " .. tostring(t)) end
 
 ------------------------------------------------------------ auto-run after hop/rejoin + autoexec on launch
-local SCRIPT_URL = "" -- <<< PUT THE RAW URL YOU LOAD THIS SCRIPT FROM HERE, e.g. "https://raw.githubusercontent.com/you/repo/main/mini.lua"
+local SCRIPT_URL = "https://raw.githubusercontent.com/lGodlyXsnipe0/vitalxx/refs/heads/main/auto.lua"
 
 local function queueNextRun()
 	if SCRIPT_URL == "" then
@@ -68,9 +67,6 @@ end
 
 ------------------------------------------------------------ config
 local CFG = {
-	PressESpot = Vector3.new(-10.2, 113.4, -30.2), -- unverified: what this grants is unknown, we just fire the nearest prompt here
-	PromptRange = 15, -- studs, mine
-	TweenSpeed = 8, -- studs/sec, mine (slow, not an instant snap)
 	HopSeconds = 15, -- requested; Roblox may throttle/refuse hops this frequent
 	WheelTimeoutFallback = 10, -- mine, overridden by WheelConfig.SpinTime + 4 if that loads
 	ObbyRewardDefault = 67, -- ObbyRewardTimer
@@ -90,19 +86,6 @@ local function waitForCharacter(timeout)
 	local t0 = os.clock()
 	while alive and not (getRoot() and getHumanoid()) and os.clock() - t0 < timeout do task.wait(0.2) end
 	return getRoot() ~= nil
-end
-
-local currentTween
-local function tweenTo(pos)
-	local root = getRoot()
-	if not root then return end
-	if currentTween then currentTween:Cancel() end
-	local dist = (root.Position - pos).Magnitude
-	root.Anchored = true
-	currentTween = TweenService:Create(root, TweenInfo.new(math.max(dist / CFG.TweenSpeed, 0.1), Enum.EasingStyle.Linear), {CFrame = CFrame.new(pos)})
-	currentTween.Completed:Connect(function() root.Anchored = false end)
-	currentTween:Play()
-	return currentTween
 end
 
 ------------------------------------------------------------ remotes / config (confirmed names from the decompiled files)
@@ -180,45 +163,6 @@ local function spinAttempt()
 	end
 end
 
------------------------------------------------------------- Press E spot (unverified reward - fires the nearest prompt only)
-local function nearestPrompt(pos, range)
-	local best, bestDist
-	for _, d in ipairs(workspace:GetDescendants()) do
-		if d:IsA("ProximityPrompt") and d.Enabled then
-			local holder = d.Parent
-			local p
-			if holder:IsA("BasePart") then p = holder.Position
-			elseif holder:IsA("Attachment") then p = holder.WorldPosition
-			elseif holder:IsA("Model") then local ok, pivot = pcall(holder.GetPivot, holder) p = ok and pivot.Position end
-			if p then
-				local dist = (p - pos).Magnitude
-				if dist < range and (not bestDist or dist < bestDist) then best, bestDist = d, dist end
-			end
-		end
-	end
-	return best, bestDist
-end
-
-local pressEDone = false
-local function doPressESpot()
-	if pressEDone then return end
-	if not fireproximityprompt then log("Executor lacks fireproximityprompt, can't press E") return end
-	local tw = tweenTo(CFG.PressESpot)
-	if tw then tw.Completed:Wait() end
-	task.wait(0.5)
-	local root = getRoot()
-	if not root then return end
-	local prompt, dist = nearestPrompt(root.Position, CFG.PromptRange)
-	if not prompt then
-		log("No ProximityPrompt within " .. CFG.PromptRange .. " studs of the spot - nothing to press (unverified location)")
-		pressEDone = true
-		return
-	end
-	fireproximityprompt(prompt)
-	log(string.format("Pressed E on %s (%.1f studs away) - what this grants is unverified", prompt.Name, dist))
-	pressEDone = true
-end
-
 ------------------------------------------------------------ Server hop every CFG.HopSeconds (requested; may be throttled by Roblox at this rate)
 local function serverHop()
 	local url = "https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?sortOrder=Asc&limit=100"
@@ -247,8 +191,6 @@ if not waitForCharacter(20) then
 	return
 end
 
-task.spawn(doPressESpot)
-
 task.spawn(function()
 	while alive do
 		local ok, err = pcall(function()
@@ -267,5 +209,5 @@ task.spawn(function()
 	end
 end)
 
-log("Running: Auto Obby, Auto Wheel, pressing E at the spot once, hopping every " .. CFG.HopSeconds .. "s")
+log("Running: Auto Obby, Auto Wheel, hopping every " .. CFG.HopSeconds .. "s")
 installAutoExec()
