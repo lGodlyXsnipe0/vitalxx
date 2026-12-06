@@ -1627,7 +1627,7 @@ TP:Button("Teleport To Selected Player", function()
 end)
 
 ---------------------------------------------------------------- Main: Player Tour
--- Instantly teleports you to every other player in the server, one after another
+-- Instantly teleports you directly onto every other player in the server, one after another
 MainTab:Section("Player Tour")
 
 local tourDelay = 2
@@ -1659,7 +1659,7 @@ tourToggle = MainTab:Toggle({Name = "Tag All", Callback = function(v)
 				if currentTween then currentTween:Cancel() end
 				root.Anchored = false
 				root.AssemblyLinearVelocity = Vector3.zero
-				root.CFrame = theirRoot.CFrame * CFrame.new(0, 0, 3)
+				root.CFrame = theirRoot.CFrame -- directly on them
 				visited += 1
 				Notify(string.format("%d/%d  %s", i, #list, plr.DisplayName), math.min(tourDelay, 3))
 				task.wait(tourDelay)
