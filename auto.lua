@@ -1,4 +1,4 @@
--- Vital X Mini: Obby + Wheel + Playtime farm, 15s server hop (with backoff on failure)
+-- Vital X Mini: Obby + Wheel + Playtime farm, hops once the first reward is claimed
 -- Standalone script. Does not touch or load your main VitalX.lua / Combat.lua.
 
 local Players = game:GetService("Players")
@@ -75,7 +75,7 @@ end
 
 ------------------------------------------------------------ config
 local CFG = {
-	HopSeconds = 15, -- requested; Roblox may throttle/refuse hops this frequent
+	HopSeconds = 15, -- only used as retry backoff if the hop itself fails
 	WheelTimeoutFallback = 10, -- mine, overridden by WheelConfig.SpinTime + 4 if that loads
 	LoopSeconds = 3, -- mine
 	MaxAttempts = 3, -- mine, per-claim resend cap
@@ -229,23 +229,7 @@ local function claimPlaytimeRewards()
 	end
 end
 
-local function nextRewardSeconds()
-	if not (R.Quests and RQC) then return nil end
-	local joined = LocalPlayer:GetAttribute("JoinTime")
-	if type(joined) ~= "number" then return nil end
-	local elapsed = workspace:GetServerTimeNow() - joined
-	local best
-	for i, v in ipairs(RQC.Playtime) do
-		if type(v) == "table" and type(v.minutes) == "number" and not playtimeClaimed(i) then
-			local left = v.minutes * 60 - elapsed
-			if left <= 0 then return 0 end
-			if not best or left < best then best = left end
-		end
-	end
-	return best
-end
-
------------------------------------------------------------- Server hop every CFG.HopSeconds, with backoff on failure
+------------------------------------------------------------ Server hop
 local consecutiveFailures = 0
 local nextHopAt = nil -- read by the GUI below
 
@@ -358,6 +342,22 @@ local function fmtMMSS(sec)
 	return string.format("%d:%02d", sec // 60, sec % 60)
 end
 
+local function nextRewardSeconds()
+	if not (R.Quests and RQC) then return nil end
+	local joined = LocalPlayer:GetAttribute("JoinTime")
+	if type(joined) ~= "number" then return nil end
+	local elapsed = workspace:GetServerTimeNow() - joined
+	local best
+	for i, v in ipairs(RQC.Playtime) do
+		if type(v) == "table" and type(v.minutes) == "number" and not playtimeClaimed(i) then
+			local left = v.minutes * 60 - elapsed
+			if left <= 0 then return 0 end
+			if not best or left < best then best = left end
+		end
+	end
+	return best
+end
+
 task.spawn(function()
 	while alive do
 		HopLabel.Text = "Next hop: " .. (nextHopAt and fmtMMSS(nextHopAt - os.clock()) or "-")
@@ -392,17 +392,53 @@ task.spawn(function()
 	end
 end)
 
+-- Hop only once the first unclaimed Playtime reward has been claimed
 task.spawn(function()
-	while alive do
-		local waitTime = CFG.HopSeconds + math.min(consecutiveFailures * 5, 60)
-		if consecutiveFailures > 0 then
-			log("Backing off - waiting " .. waitTime .. "s before next hop attempt (" .. consecutiveFailures .. " failures so far)")
+	local t0 = os.clock()
+	while alive and not (R.Quests and RQC) and os.clock() - t0 < 20 do task.wait(0.5) end
+	if not (R.Quests and RQC) then
+		log("RewardsQuestsRemote/RewardsQuestsConfig never loaded - can't tell when the first reward is claimable, not hopping")
+		nextHopAt = nil
+		return
+	end
+
+	local firstIndex
+	for i, v in ipairs(RQC.Playtime) do
+		if type(v) == "table" and type(v.minutes) == "number" and not playtimeClaimed(i) then
+			firstIndex = i
+			break
 		end
+	end
+	if not firstIndex then
+		log("No unclaimed Playtime reward found - not hopping")
+		nextHopAt = nil
+		return
+	end
+
+	log("Waiting for Playtime reward " .. firstIndex .. " to be claimed before hopping")
+	while alive and not playtimeClaimed(firstIndex) do
+		local joined = LocalPlayer:GetAttribute("JoinTime")
+		if type(joined) == "number" then
+			local left = (RQC.Playtime[firstIndex].minutes * 60) - (workspace:GetServerTimeNow() - joined)
+			nextHopAt = os.clock() + math.max(left, 0)
+		end
+		task.wait(1)
+	end
+	if not alive then return end
+
+	nextHopAt = nil
+	log("Playtime reward " .. firstIndex .. " claimed - hopping now")
+	task.wait(1)
+	serverHop()
+
+	while alive and consecutiveFailures > 0 do
+		local waitTime = CFG.HopSeconds + math.min(consecutiveFailures * 5, 60)
+		log("Hop failed, retrying in " .. waitTime .. "s")
 		nextHopAt = os.clock() + waitTime
 		task.wait(waitTime)
 		if alive then serverHop() end
 	end
 end)
 
-log("Running: Auto Obby, Auto Wheel, Auto Playtime Rewards, hopping every " .. CFG.HopSeconds .. "s (with backoff on failure)")
+log("Running: Auto Obby, Auto Wheel, Auto Playtime Rewards. Will hop once the first reward is claimed.")
 installAutoExec()
