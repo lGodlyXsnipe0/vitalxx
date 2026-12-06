@@ -2316,7 +2316,7 @@ end -- Tools
 
 ---------------------------------------------------------------- Combat (loaded from GitHub)
 do
-	local COMBAT_URL = "https://raw.githubusercontent.com/lGodlyXsnipe0/vitalxx/main/combat.lua"
+	local COMBAT_URL = "https://raw.githubusercontent.com/lGodlyXsnipe0/vitalxx/main/Combat.lua"
 	local COMBAT_FILE = FOLDER .. "/Combat.lua" -- optional local fallback
 
 	local VX = {
