@@ -1,4 +1,6 @@
 -- Vital X: Combat module. Loaded by VitalX.lua, which passes its UI API in as VX.
+-- Zombie detection and hitbox geometry are taken from this game's own ZombieHitbox.lua and
+-- HitboxConfig.lua (confirmed from the decompiled client scripts), not guessed.
 local VX = ...
 
 local Players = game:GetService("Players")
@@ -27,695 +29,378 @@ local function aliveParts(plr)
 	if hum and root and hum.Health > 0 then return char, hum, root end
 end
 
----------------------------------------------------------------- Zombie detection
--- The game's real zombie marker is unknown, so this guesses from team names, attributes and value objects.
--- Returns true (zombie), false (survivor) or nil (can't tell). Use "Print My Zombie Signals" to confirm.
-local zcMode = "Auto"
-local skipZombies = true
-
-local function nameHit(s)
-	s = tostring(s):lower()
-	return s:find("zomb", 1, true) or s:find("infect", 1, true)
+---------------------------------------------------------------- confirmed game data
+local RoundInfo = ReplicatedStorage:WaitForChild("RoundInfo", 15)
+local HitboxConfig
+do
+	local inst = ReplicatedStorage:WaitForChild("HitboxConfig", 15)
+	if inst then
+		local ok, cfg = pcall(require, inst)
+		if ok and type(cfg) == "table" and type(cfg.bodyParts) == "function" then HitboxConfig = cfg end
+	end
+	if not HitboxConfig then
+		Notify("HitboxConfig module not found - hitbox viewer and push reach are disabled", 6)
+	end
 end
 
-local function survHit(s)
-	s = tostring(s):lower()
-	return s:find("surviv", 1, true) or s:find("human", 1, true) or s:find("alive", 1, true) or s:find("runner", 1, true)
+---------------------------------------------------------------- Role check (ZombieHitbox.lua: amZombie / canTag)
+local forceZombie = false
+
+local function amZombieReal()
+	if LocalPlayer:GetAttribute("Training") == true then
+		local ch = LocalPlayer.Character
+		return ch ~= nil and ch:GetAttribute("IsZombie") == true
+	end
+	if LocalPlayer:GetAttribute("Role") ~= "Zombie" then return false end
+	local ph = RoundInfo and RoundInfo:FindFirstChild("Phase")
+	return ph ~= nil and ph.Value == "Round"
 end
 
-local roleKeys = {"role", "team", "type", "state", "status", "class"}
-local function keyIs(k, list)
-	k = tostring(k):lower()
-	for _, w in ipairs(list) do
-		if k:find(w, 1, true) then return true end
+local function amZombie()
+	if forceZombie then return true end
+	return amZombieReal()
+end
+
+local function canTag(plr)
+	if LocalPlayer:GetAttribute("Training") ~= true then
+		return plr:GetAttribute("Role") == "Survivor"
+	end
+	if plr:GetAttribute("Training") == true then
+		local ch = plr.Character
+		return not (ch and ch:GetAttribute("IsZombie") == true)
 	end
 	return false
 end
 
-local function readFlag(inst)
-	for k, v in pairs(inst:GetAttributes()) do
-		if type(v) == "boolean" and nameHit(k) then return v end
-		if type(v) == "string" and keyIs(k, roleKeys) then
-			if nameHit(v) then return true end
-			if survHit(v) then return false end
-		end
-	end
-	for _, c in ipairs(inst:GetChildren()) do
-		if c:IsA("BoolValue") and nameHit(c.Name) then return c.Value end
-		if c:IsA("StringValue") and keyIs(c.Name, roleKeys) then
-			if nameHit(c.Value) then return true end
-			if survHit(c.Value) then return false end
-		end
-	end
-	return nil
+local requireTaggable = true
+local function targetOK(plr)
+	if not validTarget(plr) then return false end
+	if requireTaggable and not canTag(plr) then return false end
+	return true
 end
 
-local zCache = setmetatable({}, {__mode = "k"})
-local function isZombie(plr)
-	local e = zCache[plr]
-	local now = os.clock()
-	if e and now - e.t < 0.25 then return e.v end
-	local result
-	local team = plr.Team
-	if team then
-		if nameHit(team.Name) then
-			result = true
-		elseif survHit(team.Name) then
-			result = false
-		end
+Combat:Section("Role Check")
+Combat:Toggle({Name = "Force Treat As Zombie (testing)", Flag = "ZC_Force", Callback = function(v) forceZombie = v end})
+Combat:Toggle({
+	Name = "Only Target Taggable Players", Flag = "ZC_Taggable", Default = true,
+	Callback = function(v) requireTaggable = v end,
+})
+Combat:Button("Print My Role Signals (F9)", function()
+	print("[VitalX combat] Role:", tostring(LocalPlayer:GetAttribute("Role")))
+	print("[VitalX combat] Training:", tostring(LocalPlayer:GetAttribute("Training")))
+	local ch = LocalPlayer.Character
+	print("[VitalX combat] IsZombie (character attribute):", tostring(ch and ch:GetAttribute("IsZombie")))
+	local ph = RoundInfo and RoundInfo:FindFirstChild("Phase")
+	print("[VitalX combat] RoundInfo.Phase:", tostring(ph and ph.Value))
+	print("[VitalX combat] amZombie():", tostring(amZombie()))
+	Notify("Role signals printed to F9", 3)
+end)
+
+---------------------------------------------------------------- Hitbox Viewer (HitboxConfig.bodyParts / pushBox)
+local function syncOutline(store, part, color)
+	local box = store[part]
+	if not box or not box.Parent then
+		box = Instance.new("SelectionBox")
+		box.Name = "VXHitboxOutline"
+		box.Adornee = part
+		box.LineThickness = 0.035
+		box.SurfaceTransparency = 1
+		box.Parent = workspace
+		store[part] = box
 	end
-	if result == nil then result = readFlag(plr) end
-	if result == nil and plr.Character then result = readFlag(plr.Character) end
-	zCache[plr] = {t = now, v = result}
-	return result
+	box.Color3 = color
 end
 
-local lastZWarn = 0
-local function amZombie()
-	if zcMode == "Always" then return true end
-	local z = isZombie(LocalPlayer)
-	if z == nil then
-		if os.clock() - lastZWarn > 15 then
-			lastZWarn = os.clock()
-			Notify("Can't tell if you're a zombie - set Zombie Check to Always, or press Print My Zombie Signals", 6)
-		end
-		return false
+local function clearStore(store)
+	for _, box in pairs(store) do box:Destroy() end
+	table.clear(store)
+end
+
+local function sweepStore(store, wanted)
+	for part, box in pairs(store) do
+		if not wanted[part] then box:Destroy() store[part] = nil end
 	end
+end
+
+local function syncZone(store, key, root)
+	local z = store[key]
+	if z and z.root == root and z.part.Parent then return z end
+	if z then z.part:Destroy() z.box:Destroy() end
+	local cf, size = HitboxConfig.pushBox(root)
+	local part = Instance.new("Part")
+	part.Name = "VXPushZone"
+	part.Size = size
+	part.Transparency = 1
+	part.Anchored = true
+	part.CanCollide = false
+	part.CanQuery = false
+	part.CanTouch = false
+	part.CastShadow = false
+	part.CFrame = cf
+	part.Parent = workspace.CurrentCamera
+	local box = Instance.new("SelectionBox")
+	box.Adornee = part
+	box.Color3 = HitboxConfig.COLOR_PUSH
+	box.LineThickness = 0.04
+	box.SurfaceColor3 = HitboxConfig.COLOR_PUSH
+	box.SurfaceTransparency = 0.88
+	box.Parent = workspace
+	z = {root = root, part = part, box = box}
+	store[key] = z
 	return z
 end
 
-local function targetOK(plr)
-	if not validTarget(plr) then return false end
-	if skipZombies and isZombie(plr) == true then return false end
-	return true
-end
-
-local function dumpSignals()
-	local function p(...) print("[VitalX zombie]", ...) end
-	p("Team:", LocalPlayer.Team and LocalPlayer.Team.Name or "none")
-	for k, v in pairs(LocalPlayer:GetAttributes()) do p("player attr", k, tostring(v)) end
-	local char = LocalPlayer.Character
-	if char then
-		for k, v in pairs(char:GetAttributes()) do p("char attr", k, tostring(v)) end
-	end
-	local n = 0
-	for _, c in ipairs(LocalPlayer:GetChildren()) do
-		n += 1
-		if n > 40 then break end
-		p("player child", c.Name, c.ClassName, c:IsA("ValueBase") and tostring(c.Value) or "")
-		if c.Name == "leaderstats" then
-			for _, s in ipairs(c:GetChildren()) do
-				p("  leaderstat", s.Name, s:IsA("ValueBase") and tostring(s.Value) or "")
-			end
-		end
-	end
-	if char then
-		n = 0
-		for _, c in ipairs(char:GetChildren()) do
-			n += 1
-			if n > 40 then break end
-			p("char child", c.Name, c.ClassName, c:IsA("ValueBase") and tostring(c.Value) or "")
-		end
-	end
-	p("detected as zombie:", tostring(isZombie(LocalPlayer)))
-	Notify("Zombie signals printed to F9", 3)
-end
-
--- Hitbox boxes: separate invisible anchored parts that follow a root part.
--- The real character is never resized, welded to, or anchored.
-local function syncBox(store, key, root, size, transp)
-	local box = store[key]
-	if not box or not box.Parent then
-		box = Instance.new("Part")
-		box.Name = "VXHitbox"
-		box.Anchored = true
-		box.CanCollide = false
-		box.CanQuery = false
-		box.CanTouch = true
-		box.Massless = true
-		box.CastShadow = false
-		box.Material = Enum.Material.SmoothPlastic
-		box.Color = Theme.Accent
-		box.Parent = workspace
-		store[key] = box
-	end
-	box.Size = Vector3.new(size, size, size)
-	box.Transparency = transp
-	box.CFrame = root.CFrame
-end
-
-local function dropBox(store, key)
-	local box = store[key]
+local function dropZone(store, key)
+	local z = store[key]
 	store[key] = nil
-	if box then box:Destroy() end
+	if z then z.part:Destroy() z.box:Destroy() end
 end
 
-local function dropAll(store)
-	for key in pairs(store) do dropBox(store, key) end
+local function clearZones(store)
+	for key in pairs(store) do dropZone(store, key) end
 end
 
-local function sweepBoxes(store)
-	for key in pairs(store) do
-		if typeof(key) == "Instance" and not key.Parent then dropBox(store, key) end
-	end
-end
+Combat:Section("Hitbox Viewer (shows the game's real hit boxes)")
 
-Combat:Section("Zombie Check")
+local hbOn = false
+local hbParts, hbZones = {}, {}
+local hbPush = true
 
-Combat:Choice({
-	Name = "Zombie Check", Options = {"Auto", "Always"}, Default = "Auto", Flag = "ZC_Mode",
-	Callback = function(v) zcMode = v end,
-})
+Combat:Toggle({Name = "Show Others' Hitboxes", Flag = "HB_On", Callback = function(v)
+	hbOn = v
+	if v and not HitboxConfig then Notify("HitboxConfig module not found in this game", 4) end
+	if not v then clearStore(hbParts) clearZones(hbZones) end
+end})
 Combat:Toggle({
-	Name = "Skip Targets Who Are Already Zombies", Flag = "ZC_SkipZ", Default = true,
-	Callback = function(v) skipZombies = v end,
+	Name = "Also Show Push Zones (Final role)", Flag = "HB_Push", Default = true,
+	Callback = function(v) hbPush = v end,
 })
-Combat:Button("Print My Zombie Signals (F9)", dumpSignals)
 
-Combat:Section("Hitbox")
-
-local othersBoxes = {}
-local hbSize, hbTransp = 8, 0.7
-local hbConn
-local function stopHitbox()
-	if hbConn then hbConn:Disconnect() hbConn = nil end
-	dropAll(othersBoxes)
-end
-Combat:Toggle({Name = "Hitbox Expander (others)", Flag = "HitboxOn", Callback = function(v)
-	stopHitbox()
-	if not v then return end
-	hbConn = track(RunService.Heartbeat:Connect(function()
-		sweepBoxes(othersBoxes)
-		for _, plr in ipairs(Players:GetPlayers()) do
-			local _, _, root = aliveParts(plr)
-			if root and validTarget(plr) then
-				syncBox(othersBoxes, plr, root, hbSize, hbTransp)
-			else
-				dropBox(othersBoxes, plr)
-			end
-		end
-	end))
-end})
-Combat:Slider({
-	Name = "Hitbox Size", Min = 2, Max = 50, Increment = 1, Default = 8, Suffix = "studs", Flag = "HitboxSize",
-	Callback = function(v) hbSize = v end,
-})
-Combat:Slider({
-	Name = "Hitbox Transparency", Min = 0, Max = 1, Increment = 0.05, Default = 0.7, Flag = "HitboxTransp",
-	Callback = function(v) hbTransp = v end,
-})
-onUnload(stopHitbox)
-
-local selfBox = {}
-local reachSize = 10
-local reachConn
-local function stopReach()
-	if reachConn then reachConn:Disconnect() reachConn = nil end
-	dropAll(selfBox)
-end
-Combat:Toggle({Name = "Self Reach (own hitbox)", Flag = "ReachOn", Callback = function(v)
-	stopReach()
-	if not v then return end
-	reachConn = track(RunService.Heartbeat:Connect(function()
-		local root = getRoot()
-		if root then
-			syncBox(selfBox, "self", root, reachSize, 1)
-		else
-			dropBox(selfBox, "self")
-		end
-	end))
-end})
-Combat:Slider({
-	Name = "Reach Size", Min = 4, Max = 30, Increment = 1, Default = 10, Suffix = "studs", Flag = "ReachSize",
-	Callback = function(v) reachSize = v end,
-})
-onUnload(stopReach)
-
-Combat:Section("Tag Aura (touch-based)")
-
-local auraRange = 15
-local auraConn
-local lastTouch = {}
-local function stopAura()
-	if auraConn then auraConn:Disconnect() auraConn = nil end
-end
-Combat:Toggle({Name = "Tag Aura (auto touch)", Flag = "AuraOn", Callback = function(v)
-	stopAura()
-	if not v then return end
-	if not firetouchinterest then
-		Notify("Your executor has no firetouchinterest", 4)
-		return
-	end
-	auraConn = track(RunService.Heartbeat:Connect(function()
-		local root = getRoot()
-		local hum = getHumanoid()
-		if not (root and hum and hum.Health > 0) then return end
-		if not amZombie() then return end
-		local now = os.clock()
-		for _, plr in ipairs(Players:GetPlayers()) do
-			if targetOK(plr) then
-				local _, _, theirRoot = aliveParts(plr)
-				if theirRoot and (theirRoot.Position - root.Position).Magnitude <= auraRange
-					and now - (lastTouch[plr] or 0) > 0.25 then
-					lastTouch[plr] = now
-					pcall(firetouchinterest, root, theirRoot, 0)
-					pcall(firetouchinterest, root, theirRoot, 1)
-				end
-			end
-		end
-	end))
-end})
-Combat:Slider({
-	Name = "Aura Range", Min = 5, Max = 60, Increment = 1, Default = 15, Suffix = "studs", Flag = "AuraRange",
-	Callback = function(v) auraRange = v end,
-})
-onUnload(stopAura)
-
--- Shared helpers for the two remote-based auras below (Tag Remote and Push Aura).
-local function resolveRemoteByName(cache, name)
-	if name == "" then return nil end
-	if cache.part and cache.part.Parent and cache.part.Name == name then return cache.part end
-	cache.part = nil
-	if os.clock() - (cache.last or 0) < 3 then return nil end
-	cache.last = os.clock()
-	local direct = ReplicatedStorage:FindFirstChild(name)
-	if direct and (direct:IsA("RemoteEvent") or direct:IsA("RemoteFunction")) then
-		cache.part = direct
-		return cache.part
-	end
-	for _, d in ipairs(game:GetDescendants()) do
-		if d.Name == name and (d:IsA("RemoteEvent") or d:IsA("RemoteFunction")) then
-			cache.part = d
-			break
-		end
-	end
-	return cache.part
-end
-
-local function buildArgsGeneric(argSpec, plr, char, theirRoot, myRoot)
-	local args = {}
-	for token in argSpec:gmatch("[^,]+") do
-		token = token:lower():gsub("%s", "")
-		if token == "char" then table.insert(args, char)
-		elseif token == "player" then table.insert(args, plr)
-		elseif token == "root" then table.insert(args, theirRoot)
-		elseif token == "name" then table.insert(args, plr.Name)
-		elseif token == "id" then table.insert(args, plr.UserId)
-		elseif token == "dir" then
-			local flat = (theirRoot.Position - myRoot.Position) * Vector3.new(1, 0, 1)
-			table.insert(args, flat.Magnitude > 0.01 and flat.Unit or Vector3.new(0, 0, -1))
-		end
-	end
-	return args
-end
-
-Combat:Section("Tag Remote Aura")
-
--- ZombieTag:FireServer(Player) was seen in the logger when tagging by hand; range/cooldown/snap timing are uncalibrated
-local trRemoteName, trArgSpec = "ZombieTag", "player"
-local trCache = {}
-local trOn = false
-local trRange, trCooldown, trFace = 10, 0.5, true
-local trSnap, trSnapRange = false, 30
-local trBusy = false
-local trLastHit = setmetatable({}, {__mode = "k"})
-local trConn
-local trLastWarn = 0
-
-local function trWarn(text)
-	if os.clock() - trLastWarn > 10 then
-		trLastWarn = os.clock()
-		Notify(text, 4)
-	end
-end
-
-local function fireTagRemote(plr, char, theirRoot, myRoot)
-	if trArgSpec:gsub("%s", "") == "" then return false end
-	local remote = resolveRemoteByName(trCache, trRemoteName)
-	if not remote then return false end
-	local args = buildArgsGeneric(trArgSpec, plr, char, theirRoot, myRoot)
-	if remote:IsA("RemoteEvent") then
-		pcall(function() remote:FireServer(table.unpack(args)) end)
-	else
-		task.spawn(function() pcall(function() remote:InvokeServer(table.unpack(args)) end) end)
-	end
-	return true
-end
-
--- Short teleport directly onto the target, fire, then go back to where you were
-local function snapTag(plr, char, theirRoot, myRoot)
-	trBusy = true
-	local origin = myRoot.CFrame
-	pcall(function()
-		myRoot.CFrame = theirRoot.CFrame -- directly on them
-		myRoot.AssemblyLinearVelocity = Vector3.zero
-		task.wait(0.1)
-		if not (isAlive() and trOn and theirRoot.Parent and myRoot.Parent) then return end
-		myRoot.CFrame = theirRoot.CFrame -- re-snap in case they moved during the wait
-		if fireTagRemote(plr, char, theirRoot, myRoot) then trLastHit[plr] = os.clock() end
-		task.wait(0.1)
-	end)
-	if myRoot.Parent then
-		myRoot.CFrame = origin
-		myRoot.AssemblyLinearVelocity = Vector3.zero
-	end
-	trBusy = false
-end
-
-local function stopTagAura()
-	if trConn then trConn:Disconnect() trConn = nil end
-end
-
-local function startTagAura()
-	stopTagAura()
-	trConn = track(RunService.Heartbeat:Connect(function()
-		if trBusy then return end
-		local myRoot, myHum = getRoot(), getHumanoid()
-		if not (myRoot and myHum and myHum.Health > 0) or myRoot.Anchored then return end
-		if not amZombie() then return end
-		if not resolveRemoteByName(trCache, trRemoteName) then
-			trWarn("Tag Remote Aura: Remote Name is empty or not found")
-			return
-		end
-		if trArgSpec:gsub("%s", "") == "" then
-			trWarn("Tag Remote Aura: set Remote Args first (use the logger)")
-			return
-		end
-		local now = os.clock()
-		for _, plr in ipairs(Players:GetPlayers()) do
-			if targetOK(plr) and now - (trLastHit[plr] or 0) >= trCooldown then
-				local char, _, theirRoot = aliveParts(plr)
-				if theirRoot then
-					local delta = theirRoot.Position - myRoot.Position
-					local dist = delta.Magnitude
-					if dist <= math.max(trRange, trSnap and trSnapRange or 0) then
-						if dist <= trRange then
-							if trFace then
-								local flat = delta * Vector3.new(1, 0, 1)
-								if flat.Magnitude > 0.1 then
-									myRoot.CFrame = CFrame.lookAt(myRoot.Position, myRoot.Position + flat)
-								end
-							end
-							if fireTagRemote(plr, char, theirRoot, myRoot) then trLastHit[plr] = now end
-						elseif trSnap then
-							task.spawn(snapTag, plr, char, theirRoot, myRoot)
-							break
+task.spawn(function()
+	while isAlive() do
+		task.wait(0.25)
+		if hbOn and HitboxConfig then
+			local wanted, wantedZ = {}, {}
+			for _, plr in ipairs(Players:GetPlayers()) do
+				if validTarget(plr) then
+					local char, _, root = aliveParts(plr)
+					if char then
+						for _, part in ipairs(HitboxConfig.bodyParts(char)) do
+							wanted[part] = true
+							syncOutline(hbParts, part, HitboxConfig.COLOR_BODY)
+						end
+						if hbPush and root and plr:GetAttribute("Role") == "Final" then
+							wantedZ[plr] = true
+							syncZone(hbZones, plr, root)
 						end
 					end
 				end
 			end
+			sweepStore(hbParts, wanted)
+			for key in pairs(hbZones) do
+				if not wantedZ[key] then dropZone(hbZones, key) end
+			end
 		end
-	end))
-end
+	end
+end)
+onUnload(function() clearStore(hbParts) clearZones(hbZones) end)
 
-Combat:Toggle({Name = "Tag Remote Aura", Flag = "TR_On", Callback = function(v)
-	trOn = v
-	if v then startTagAura() else stopTagAura() end
+local hbSelfOn = false
+local selfHbParts, selfZone = {}, {}
+Combat:Toggle({Name = "Show My Own Hitbox", Flag = "HB_Self", Callback = function(v)
+	hbSelfOn = v
+	if not v then clearStore(selfHbParts) clearZones(selfZone) end
 end})
-Combat:Slider({
-	Name = "Tag Range", Min = 4, Max = 30, Increment = 0.5, Default = 10, Suffix = "studs", Flag = "TR_Range",
-	Callback = function(v) trRange = v end,
-})
-Combat:Slider({
-	Name = "Tag Cooldown", Min = 0.2, Max = 5, Increment = 0.1, Default = 0.5, Suffix = "s", Flag = "TR_Cooldown",
-	Callback = function(v) trCooldown = v end,
-})
-Combat:Toggle({Name = "Face Target Before Tag", Flag = "TR_Face", Default = true, Callback = function(v) trFace = v end})
-Combat:Toggle({Name = "Snap To Target (teleport onto them)", Flag = "TR_Snap", Callback = function(v) trSnap = v end})
-Combat:Slider({
-	Name = "Tag Snap Range", Min = 10, Max = 80, Increment = 1, Default = 30, Suffix = "studs", Flag = "TR_SnapRange",
-	Callback = function(v) trSnapRange = v end,
-})
-Combat:Input({
-	Name = "Tag Remote Name", Placeholder = "from the logger", Default = "ZombieTag", Flag = "TR_Remote",
-	Callback = function(t)
-		trRemoteName = t:gsub("^%s+", ""):gsub("%s+$", "")
-		trCache = {}
-	end,
-})
-Combat:Input({
-	Name = "Tag Remote Args", Placeholder = "e.g. player", Default = "player", Flag = "TR_Args",
-	Callback = function(t) trArgSpec = t end,
-})
-onUnload(function() trOn = false stopTagAura() end)
 
-Combat:Section("Push Aura")
-
-local PushRules
-local function findPushRules()
-	if PushRules and PushRules.PUSH then return PushRules end
-	if not getloadedmodules then return nil end
-	for _, m in ipairs(getloadedmodules()) do
-		if typeof(m) == "Instance" and m:IsA("ModuleScript") then
-			local ok, t = pcall(require, m)
-			if ok and type(t) == "table" and type(t.PUSH) == "table" and type(t.canPush) == "function" then
-				PushRules = t
-				return t
-			end
-		end
-	end
-	return nil
-end
-
--- Remote name is unverified (guessed from the name); args are unknown until the logger shows them
-local remoteName, argSpec = "FinalShove", ""
-local remoteCache = {}
-
-local function buildPushArgs(plr, char, theirRoot, myRoot)
-	local args = {}
-	for token in argSpec:gmatch("[^,]+") do
-		token = token:lower():gsub("%s", "")
-		if token == "char" then table.insert(args, char)
-		elseif token == "player" then table.insert(args, plr)
-		elseif token == "root" then table.insert(args, theirRoot)
-		elseif token == "name" then table.insert(args, plr.Name)
-		elseif token == "id" then table.insert(args, plr.UserId)
-		elseif token == "dir" then
-			local rules = findPushRules()
-			local ok, d = false, nil
-			if rules and type(rules.pushDir) == "function" then ok, d = pcall(rules.pushDir, myRoot, theirRoot) end
-			if not (ok and typeof(d) == "Vector3") then
-				local flat = (theirRoot.Position - myRoot.Position) * Vector3.new(1, 0, 1)
-				d = flat.Magnitude > 0.01 and flat.Unit or Vector3.new(0, 0, -1)
-			end
-			table.insert(args, d)
-		end
-	end
-	return args
-end
-
-local function firePush(plr, char, theirRoot, myRoot)
-	if argSpec:gsub("%s", "") == "" then return false end
-	local remote = resolveRemoteByName(remoteCache, remoteName)
-	if not remote then return false end
-	local args = buildPushArgs(plr, char, theirRoot, myRoot)
-	if remote:IsA("RemoteEvent") then
-		pcall(function() remote:FireServer(table.unpack(args)) end)
-	else
-		task.spawn(function() pcall(function() remote:InvokeServer(table.unpack(args)) end) end)
-	end
-	return true
-end
-
-local paOn = false
-local paRange, paSlack, paCooldown = 10, 2, 1
-local paFace, paSnap, paSnapRange = true, false, 25
-local lastPush = setmetatable({}, {__mode = "k"})
-local busy = false
-local paConn
-local lastWarn = 0
-
-local function warnThrottled(text)
-	if os.clock() - lastWarn > 10 then
-		lastWarn = os.clock()
-		Notify(text, 4)
-	end
-end
-
-local function snapPush(plr, char, theirRoot, myRoot)
-	busy = true
-	local origin = myRoot.CFrame
-	pcall(function()
-		local away = (myRoot.Position - theirRoot.Position) * Vector3.new(1, 0, 1)
-		away = away.Magnitude > 0.1 and away.Unit or Vector3.new(0, 0, 1)
-		local spot = theirRoot.Position + away * 2.5
-		myRoot.CFrame = CFrame.lookAt(spot, Vector3.new(theirRoot.Position.X, spot.Y, theirRoot.Position.Z))
-		myRoot.AssemblyLinearVelocity = Vector3.zero
-		task.wait(0.1)
-		if not (isAlive() and paOn and theirRoot.Parent and myRoot.Parent) then return end
-		local ok = true
-		local rules = findPushRules()
-		if rules then
-			local s, can = pcall(rules.canPush, myRoot, char, paSlack)
-			ok = s and can == true
-		end
-		if ok and firePush(plr, char, theirRoot, myRoot) then lastPush[plr] = os.clock() end
-		task.wait(0.1)
-	end)
-	if myRoot.Parent then
-		myRoot.CFrame = origin
-		myRoot.AssemblyLinearVelocity = Vector3.zero
-	end
-	busy = false
-end
-
-local function stopPushAura()
-	if paConn then paConn:Disconnect() paConn = nil end
-end
-
-local function startPushAura()
-	stopPushAura()
-	local acc = 0
-	paConn = track(RunService.Heartbeat:Connect(function(dt)
-		acc += dt
-		if acc < 0.1 or busy then return end
-		acc = 0
-		local myRoot, myHum = getRoot(), getHumanoid()
-		if not (myRoot and myHum and myHum.Health > 0) or myRoot.Anchored then return end
-		if not resolveRemoteByName(remoteCache, remoteName) then
-			warnThrottled("Push Aura: Push Remote Name is empty or not found")
-			return
-		end
-		if argSpec:gsub("%s", "") == "" then
-			warnThrottled("Push Aura: set Push Remote Args first (use the logger)")
-			return
-		end
-		local rules = findPushRules()
-		if not rules then warnThrottled("Push module not found - using distance only") end
-		local now = os.clock()
-		for _, plr in ipairs(Players:GetPlayers()) do
-			if validTarget(plr) and now - (lastPush[plr] or 0) >= paCooldown then
-				local char, _, theirRoot = aliveParts(plr)
-				if theirRoot then
-					local delta = theirRoot.Position - myRoot.Position
-					local dist = delta.Magnitude
-					local flat = delta * Vector3.new(1, 0, 1)
-					if dist <= math.max(paRange, paSnap and paSnapRange or 0) then
-						if paFace and dist <= paRange and flat.Magnitude > 0.1 then
-							myRoot.CFrame = CFrame.lookAt(myRoot.Position, myRoot.Position + flat)
-						end
-						local accepted = dist <= paRange
-						if accepted and rules then
-							local s, can = pcall(rules.canPush, myRoot, char, paSlack)
-							accepted = s and can == true
-						end
-						if accepted then
-							if firePush(plr, char, theirRoot, myRoot) then lastPush[plr] = now end
-						elseif paSnap and amZombie() then
-							task.spawn(snapPush, plr, char, theirRoot, myRoot)
-							break
-						end
-					end
+task.spawn(function()
+	while isAlive() do
+		task.wait(0.25)
+		if hbSelfOn and HitboxConfig then
+			local char, root = LocalPlayer.Character, getRoot()
+			local wanted, wantedZ = {}, {}
+			if char and root then
+				for _, part in ipairs(HitboxConfig.bodyParts(char)) do
+					wanted[part] = true
+					syncOutline(selfHbParts, part, HitboxConfig.COLOR_BODY)
+				end
+				if LocalPlayer:GetAttribute("Role") == "Final" then
+					wantedZ.me = true
+					syncZone(selfZone, "me", root)
 				end
 			end
+			sweepStore(selfHbParts, wanted)
+			if not wantedZ.me then dropZone(selfZone, "me") end
 		end
-	end))
-end
+	end
+end)
+onUnload(function() clearStore(selfHbParts) clearZones(selfZone) end)
 
-Combat:Toggle({Name = "Push Aura", Flag = "PA_On", Callback = function(v)
-	paOn = v
-	if v then startPushAura() else stopPushAura() end
-end})
-Combat:Slider({
-	Name = "Aura Range (root distance)", Min = 4, Max = 25, Increment = 0.5, Default = 10, Suffix = "studs", Flag = "PA_Range",
-	Callback = function(v) paRange = v end,
-})
-Combat:Slider({
-	Name = "Slack Passed To canPush", Min = 0, Max = 4, Increment = 0.25, Default = 2, Suffix = "studs", Flag = "PA_Slack",
-	Callback = function(v) paSlack = v end,
-})
-Combat:Slider({
-	Name = "Cooldown Per Target", Min = 0.2, Max = 5, Increment = 0.1, Default = 1, Suffix = "s", Flag = "PA_Cooldown",
-	Callback = function(v) paCooldown = v end,
-})
-Combat:Toggle({Name = "Face Target Before Push", Flag = "PA_Face", Default = true, Callback = function(v) paFace = v end})
-Combat:Toggle({Name = "Snap To Target (extends reach)", Flag = "PA_Snap", Callback = function(v) paSnap = v end})
-Combat:Slider({
-	Name = "Snap Range", Min = 10, Max = 50, Increment = 1, Default = 25, Suffix = "studs", Flag = "PA_SnapRange",
-	Callback = function(v) paSnapRange = v end,
-})
-Combat:Input({
-	Name = "Push Remote Name", Placeholder = "from the logger", Default = "FinalShove", Flag = "PA_Remote",
-	Callback = function(t)
-		remoteName = t:gsub("^%s+", ""):gsub("%s+$", "")
-		remoteCache = {}
-	end,
-})
-Combat:Input({
-	Name = "Push Remote Args", Placeholder = "e.g. char,dir", Flag = "PA_Args",
-	Callback = function(t) argSpec = t end,
-})
-onUnload(function() paOn = false stopPushAura() end)
+---------------------------------------------------------------- Local Push Reach (extends only your own Push button)
+Combat:Section("Local Push Reach (self only)")
 
-Combat:Section("Local Reach")
 local reachMult = 1
 local origPush
+
 local function applyReach()
-	local rules = findPushRules()
-	if not rules then return false end
+	if not HitboxConfig then return false end
 	if not origPush then
 		origPush = {}
-		for k, v in pairs(rules.PUSH) do
+		for k, v in pairs(HitboxConfig.PUSH) do
 			if type(v) == "number" then origPush[k] = v end
 		end
 	end
 	return (pcall(function()
 		for k, v in pairs(origPush) do
-			if k ~= "LagSlack" then rules.PUSH[k] = v * reachMult end
+			if k ~= "LagSlack" then HitboxConfig.PUSH[k] = v * reachMult end
 		end
 	end))
 end
+
 local function restoreReach()
-	if not (origPush and PushRules) then return end
+	if not (origPush and HitboxConfig) then return end
 	pcall(function()
-		for k, v in pairs(origPush) do PushRules.PUSH[k] = v end
+		for k, v in pairs(origPush) do HitboxConfig.PUSH[k] = v end
 	end)
 end
+
 Combat:Slider({
-	Name = "Local Reach Multiplier", Min = 1, Max = 3, Increment = 0.1, Default = 1, Suffix = "x", Flag = "PA_ReachMult",
+	Name = "Push Reach Multiplier", Min = 1, Max = 3, Increment = 0.1, Default = 1, Suffix = "x", Flag = "PA_ReachMult",
 	Callback = function(v)
 		reachMult = v
 		if v == 1 then
 			restoreReach()
 		elseif not applyReach() then
-			Notify("Push module not found or locked - multiplier not applied", 4)
+			Notify("HitboxConfig not found - multiplier not applied", 4)
 		end
 	end,
 })
 onUnload(restoreReach)
 
+---------------------------------------------------------------- Target Radar (info only)
+Combat:Section("Target Radar (info only, does not tag or push anyone)")
+
+local highlightNearest = false
+local nearestHL
+local nearestInfo = Combat:Input({Name = "Nearest Taggable Target", Default = "-", Callback = function() end})
+Combat:Toggle({Name = "Highlight Nearest Target", Flag = "RadarHL", Callback = function(v)
+	highlightNearest = v
+	if not v and nearestHL then nearestHL:Destroy() nearestHL = nil end
+end})
+
+task.spawn(function()
+	while isAlive() do
+		task.wait(0.3)
+		local root = getRoot()
+		local best, bestDist, bestChar
+		if root and amZombie() then
+			for _, plr in ipairs(Players:GetPlayers()) do
+				if targetOK(plr) then
+					local char, _, theirRoot = aliveParts(plr)
+					if theirRoot then
+						local d = (theirRoot.Position - root.Position).Magnitude
+						if not bestDist or d < bestDist then best, bestDist, bestChar = plr, d, char end
+					end
+				end
+			end
+		end
+		if best then
+			nearestInfo.Set(string.format("%s - %.1f studs", best.DisplayName, bestDist))
+			if highlightNearest then
+				if not nearestHL or not nearestHL.Parent or nearestHL.Adornee ~= bestChar then
+					if nearestHL then nearestHL:Destroy() end
+					nearestHL = new("Highlight", {
+						Name = "VXNearest", Adornee = bestChar, FillColor = Color3.fromRGB(255, 230, 60),
+						FillTransparency = 0.3, OutlineColor = Color3.new(0, 0, 0),
+						DepthMode = Enum.HighlightDepthMode.AlwaysOnTop, Parent = bestChar,
+					})
+				end
+			elseif nearestHL then
+				nearestHL:Destroy() nearestHL = nil
+			end
+		else
+			nearestInfo.Set(amZombie() and "No valid target nearby" or "You're not the zombie right now")
+			if nearestHL then nearestHL:Destroy() nearestHL = nil end
+		end
+	end
+end)
+onUnload(function() if nearestHL then nearestHL:Destroy() end end)
+
+---------------------------------------------------------------- Visuals
 Combat:Section("Visuals")
 
-local espOn = false
-local highlights = {}
-local function clearESP()
-	for plr, h in pairs(highlights) do h:Destroy() highlights[plr] = nil end
+local function roleColor(plr)
+	local role = plr:GetAttribute("Role")
+	if role == "Zombie" then return Color3.fromRGB(255, 70, 70) end
+	if role == "Final" then return Color3.fromRGB(255, 205, 40) end
+	if role == "Survivor" then return Color3.fromRGB(80, 235, 110) end
+	return Color3.fromRGB(190, 190, 205)
 end
-Combat:Toggle({Name = "Player ESP", Flag = "ESPOn", Callback = function(v)
+
+local espOn = false
+local espData = {}
+local function clearESP()
+	for _, d in pairs(espData) do
+		if d.hl then d.hl:Destroy() end
+		if d.label then d.label:Destroy() end
+	end
+	table.clear(espData)
+end
+Combat:Toggle({Name = "Player ESP (role colored)", Flag = "ESPOn", Callback = function(v)
 	espOn = v
 	if not v then clearESP() end
 end})
+
 task.spawn(function()
 	while isAlive() do
-		task.wait(0.5)
+		task.wait(0.4)
 		if espOn then
-			for plr, h in pairs(highlights) do
-				if not plr.Parent or not validTarget(plr) then h:Destroy() highlights[plr] = nil end
+			local root = getRoot()
+			for plr, d in pairs(espData) do
+				if not plr.Parent or not validTarget(plr) then
+					if d.hl then d.hl:Destroy() end
+					if d.label then d.label:Destroy() end
+					espData[plr] = nil
+				end
 			end
 			for _, plr in ipairs(Players:GetPlayers()) do
-				local char = validTarget(plr) and plr.Character
-				if char then
-					local h = highlights[plr]
-					if not h or not h.Parent or h.Adornee ~= char then
-						if h then h:Destroy() end
-						h = new("Highlight", {
-							Name = "VXESP", Adornee = char, FillColor = Theme.Accent, FillTransparency = 0.6,
-							OutlineColor = Color3.new(1, 1, 1), DepthMode = Enum.HighlightDepthMode.AlwaysOnTop,
-							Parent = char,
-						})
-						highlights[plr] = h
-					else
-						h.FillColor = Theme.Accent
+				if validTarget(plr) then
+					local char = plr.Character
+					local head = char and char:FindFirstChild("Head")
+					if char and head then
+						local d = espData[plr]
+						if not d or d.hl.Adornee ~= char then
+							if d then
+								if d.hl then d.hl:Destroy() end
+								if d.label then d.label:Destroy() end
+							end
+							local hl = new("Highlight", {
+								Name = "VXESP", Adornee = char, FillTransparency = 0.6,
+								OutlineColor = Color3.new(1, 1, 1), DepthMode = Enum.HighlightDepthMode.AlwaysOnTop, Parent = char,
+							})
+							local label = new("BillboardGui", {
+								Name = "VXESPLabel", Adornee = head, AlwaysOnTop = true,
+								Size = UDim2.fromOffset(180, 30), StudsOffset = Vector3.new(0, 2, 0), Parent = char,
+							}, {
+								new("TextLabel", {
+									BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Font = Enum.Font.GothamBold,
+									TextSize = 13, TextStrokeTransparency = 0.4, TextColor3 = Color3.new(1, 1, 1),
+								}),
+							})
+							d = {hl = hl, label = label}
+							espData[plr] = d
+						end
+						local col = roleColor(plr)
+						d.hl.FillColor = col
+						d.hl.OutlineColor = col
+						local hum = char:FindFirstChildOfClass("Humanoid")
+						local tl = d.label:FindFirstChildOfClass("TextLabel")
+						if tl then
+							tl.TextColor3 = col
+							local dist = root and (head.Position - root.Position).Magnitude
+							tl.Text = string.format("%s [%s]%s%s", plr.Name, tostring(plr:GetAttribute("Role") or "Lobby"),
+								hum and ("  " .. math.ceil(hum.Health) .. "hp") or "",
+								dist and ("  " .. math.floor(dist) .. "st") or "")
+						end
 					end
 				end
 			end
@@ -724,9 +409,13 @@ task.spawn(function()
 end)
 onUnload(clearESP)
 
+---------------------------------------------------------------- Filters
 Combat:Section("Filters")
 Combat:Toggle({Name = "Ignore Teammates", Flag = "IgnoreTeam", Callback = function(v) ignoreTeam = v end})
+-- Bite or Boom doesn't use Roblox Teams (it tracks Survivor/Zombie/Final through the Role attribute instead),
+-- so this filter has nothing to do here unless that changes; it's left in in case it ever does.
 
+---------------------------------------------------------------- Remote Logger
 Combat:Section("Remote Logger")
 local logState = rawget(_G, "VitalX_LogState")
 if not logState then
