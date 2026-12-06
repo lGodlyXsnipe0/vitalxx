@@ -27,59 +27,65 @@ local function aliveParts(plr)
 	if hum and root and hum.Health > 0 then return char, hum, root end
 end
 
-local function resize(store, part, size, transp, forceFree)
-	if not store[part] then
-		store[part] = {part.Size, part.Transparency, part.CanCollide, part.Massless, forceFree and part.Anchored or nil}
+-- Hitbox boxes: separate invisible anchored parts that follow a root part.
+-- The real character is never resized, welded to, or anchored.
+local function syncBox(store, key, root, size, transp)
+	local box = store[key]
+	if not box or not box.Parent then
+		box = Instance.new("Part")
+		box.Name = "VXHitbox"
+		box.Anchored = true
+		box.CanCollide = false
+		box.CanQuery = false
+		box.CanTouch = true
+		box.Massless = true
+		box.CastShadow = false
+		box.Material = Enum.Material.SmoothPlastic
+		box.Color = Theme.Accent
+		box.Parent = workspace
+		store[key] = box
 	end
-	part.Size = Vector3.new(size, size, size)
-	part.Transparency = transp
-	part.CanCollide = false
-	part.Massless = true
-	if forceFree then part.Anchored = false end
+	box.Size = Vector3.new(size, size, size)
+	box.Transparency = transp
+	box.CFrame = root.CFrame
 end
 
-local function restoreOne(store, part)
-	local o = store[part]
-	if not o then return end
-	store[part] = nil
-	if part.Parent then
-		part.Size, part.Transparency, part.CanCollide, part.Massless = o[1], o[2], o[3], o[4]
-		if o[5] ~= nil then part.Anchored = o[5] end
-	end
+local function dropBox(store, key)
+	local box = store[key]
+	store[key] = nil
+	if box then box:Destroy() end
 end
 
-local function restoreAll(store)
-	for part in pairs(store) do restoreOne(store, part) end
+local function dropAll(store)
+	for key in pairs(store) do dropBox(store, key) end
 end
 
-local function sweepDead(store)
-	for part in pairs(store) do
-		if not part.Parent then store[part] = nil end
+local function sweepBoxes(store)
+	for key in pairs(store) do
+		if typeof(key) == "Instance" and not key.Parent then dropBox(store, key) end
 	end
 end
 
 Combat:Section("Hitbox")
 
-local othersSaved = {}
+local othersBoxes = {}
 local hbSize, hbTransp = 8, 0.7
 local hbConn
 local function stopHitbox()
 	if hbConn then hbConn:Disconnect() hbConn = nil end
-	restoreAll(othersSaved)
+	dropAll(othersBoxes)
 end
 Combat:Toggle({Name = "Hitbox Expander (others)", Flag = "HitboxOn", Callback = function(v)
 	stopHitbox()
 	if not v then return end
 	hbConn = track(RunService.Heartbeat:Connect(function()
-		sweepDead(othersSaved)
+		sweepBoxes(othersBoxes)
 		for _, plr in ipairs(Players:GetPlayers()) do
 			local _, _, root = aliveParts(plr)
-			if root then
-				if validTarget(plr) then
-					resize(othersSaved, root, hbSize, hbTransp, true)
-				else
-					restoreOne(othersSaved, root)
-				end
+			if root and validTarget(plr) then
+				syncBox(othersBoxes, plr, root, hbSize, hbTransp)
+			else
+				dropBox(othersBoxes, plr)
 			end
 		end
 	end))
@@ -94,20 +100,23 @@ Combat:Slider({
 })
 onUnload(stopHitbox)
 
-local selfSaved = {}
+local selfBox = {}
 local reachSize = 10
 local reachConn
 local function stopReach()
 	if reachConn then reachConn:Disconnect() reachConn = nil end
-	restoreAll(selfSaved)
+	dropAll(selfBox)
 end
 Combat:Toggle({Name = "Self Reach (own hitbox)", Flag = "ReachOn", Callback = function(v)
 	stopReach()
 	if not v then return end
 	reachConn = track(RunService.Heartbeat:Connect(function()
-		sweepDead(selfSaved)
 		local root = getRoot()
-		if root then resize(selfSaved, root, reachSize, 1) end
+		if root then
+			syncBox(selfBox, "self", root, reachSize, 1)
+		else
+			dropBox(selfBox, "self")
+		end
 	end))
 end})
 Combat:Slider({
@@ -400,6 +409,49 @@ Combat:Slider({
 })
 onUnload(restoreReach)
 
+Combat:Section("Visuals")
+
+local espOn = false
+local highlights = {}
+local function clearESP()
+	for plr, h in pairs(highlights) do h:Destroy() highlights[plr] = nil end
+end
+Combat:Toggle({Name = "Player ESP", Flag = "ESPOn", Callback = function(v)
+	espOn = v
+	if not v then clearESP() end
+end})
+task.spawn(function()
+	while isAlive() do
+		task.wait(0.5)
+		if espOn then
+			for plr, h in pairs(highlights) do
+				if not plr.Parent or not validTarget(plr) then h:Destroy() highlights[plr] = nil end
+			end
+			for _, plr in ipairs(Players:GetPlayers()) do
+				local char = validTarget(plr) and plr.Character
+				if char then
+					local h = highlights[plr]
+					if not h or not h.Parent or h.Adornee ~= char then
+						if h then h:Destroy() end
+						h = new("Highlight", {
+							Name = "VXESP", Adornee = char, FillColor = Theme.Accent, FillTransparency = 0.6,
+							OutlineColor = Color3.new(1, 1, 1), DepthMode = Enum.HighlightDepthMode.AlwaysOnTop,
+							Parent = char,
+						})
+						highlights[plr] = h
+					else
+						h.FillColor = Theme.Accent
+					end
+				end
+			end
+		end
+	end
+end)
+onUnload(clearESP)
+
+Combat:Section("Filters")
+Combat:Toggle({Name = "Ignore Teammates", Flag = "IgnoreTeam", Callback = function(v) ignoreTeam = v end})
+
 Combat:Section("Remote Logger")
 local logState = rawget(_G, "VitalX_LogState")
 if not logState then
@@ -447,47 +499,3 @@ Combat:Input({
 	Callback = function(t) logFilter = t:lower():gsub("%s", "") end,
 })
 onUnload(function() logState.on = false end)
-
-Combat:Section("Visuals")
-
-local espOn = false
-local highlights = {}
-local function clearESP()
-	for plr, h in pairs(highlights) do h:Destroy() highlights[plr] = nil end
-end
-Combat:Toggle({Name = "Player ESP", Flag = "ESPOn", Callback = function(v)
-	espOn = v
-	if not v then clearESP() end
-end})
-task.spawn(function()
-	while isAlive() do
-		task.wait(0.5)
-		if espOn then
-			for plr, h in pairs(highlights) do
-				if not plr.Parent or not validTarget(plr) then h:Destroy() highlights[plr] = nil end
-			end
-			for _, plr in ipairs(Players:GetPlayers()) do
-				local char = validTarget(plr) and plr.Character
-				if char then
-					local h = highlights[plr]
-					if not h or not h.Parent or h.Adornee ~= char then
-						if h then h:Destroy() end
-						h = new("Highlight", {
-							Name = "VXESP", Adornee = char, FillColor = Theme.Accent, FillTransparency = 0.6,
-							OutlineColor = Color3.new(1, 1, 1), DepthMode = Enum.HighlightDepthMode.AlwaysOccluded,
-							Parent = char,
-						})
-						h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-						highlights[plr] = h
-					else
-						h.FillColor = Theme.Accent
-					end
-				end
-			end
-		end
-	end
-end)
-onUnload(clearESP)
-
-Combat:Section("Filters")
-Combat:Toggle({Name = "Ignore Teammates", Flag = "IgnoreTeam", Callback = function(v) ignoreTeam = v end})
