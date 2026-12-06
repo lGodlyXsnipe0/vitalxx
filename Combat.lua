@@ -125,7 +125,7 @@ Combat:Slider({
 })
 onUnload(stopReach)
 
-Combat:Section("Tag Aura")
+Combat:Section("Tag Aura (touch-based)")
 
 local auraRange = 15
 local auraConn
@@ -164,6 +164,139 @@ Combat:Slider({
 })
 onUnload(stopAura)
 
+-- Shared helper for the two remote-based auras below (Tag Remote and Push Aura).
+-- Builds args from a token list (char, player, root, name, id, dir) and fires a remote at targets in range.
+local function resolveRemoteByName(cache, name)
+	if name == "" then return nil end
+	if cache.part and cache.part.Parent and cache.part.Name == name then return cache.part end
+	cache.part = nil
+	if os.clock() - (cache.last or 0) < 3 then return nil end
+	cache.last = os.clock()
+	local direct = ReplicatedStorage:FindFirstChild(name)
+	if direct and (direct:IsA("RemoteEvent") or direct:IsA("RemoteFunction")) then
+		cache.part = direct
+		return cache.part
+	end
+	for _, d in ipairs(game:GetDescendants()) do
+		if d.Name == name and (d:IsA("RemoteEvent") or d:IsA("RemoteFunction")) then
+			cache.part = d
+			break
+		end
+	end
+	return cache.part
+end
+
+local function buildArgsGeneric(argSpec, plr, char, theirRoot, myRoot)
+	local args = {}
+	for token in argSpec:gmatch("[^,]+") do
+		token = token:lower():gsub("%s", "")
+		if token == "char" then table.insert(args, char)
+		elseif token == "player" then table.insert(args, plr)
+		elseif token == "root" then table.insert(args, theirRoot)
+		elseif token == "name" then table.insert(args, plr.Name)
+		elseif token == "id" then table.insert(args, plr.UserId)
+		elseif token == "dir" then
+			local flat = (theirRoot.Position - myRoot.Position) * Vector3.new(1, 0, 1)
+			table.insert(args, flat.Magnitude > 0.01 and flat.Unit or Vector3.new(0, 0, -1))
+		end
+	end
+	return args
+end
+
+Combat:Section("Tag Remote Aura")
+
+local trRemoteName, trArgSpec = "ZombieTag", "" -- remote name is a guess; args unknown until the logger shows them
+local trCache = {}
+local trOn = false
+local trRange, trCooldown, trFace = 10, 1, true
+local trLastHit = setmetatable({}, {__mode = "k"})
+local trConn
+local trLastWarn = 0
+
+local function trWarn(text)
+	if os.clock() - trLastWarn > 10 then
+		trLastWarn = os.clock()
+		Notify(text, 4)
+	end
+end
+
+local function fireTagRemote(plr, char, theirRoot, myRoot)
+	if trArgSpec:gsub("%s", "") == "" then return false end
+	local remote = resolveRemoteByName(trCache, trRemoteName)
+	if not remote then return false end
+	local args = buildArgsGeneric(trArgSpec, plr, char, theirRoot, myRoot)
+	if remote:IsA("RemoteEvent") then
+		pcall(function() remote:FireServer(table.unpack(args)) end)
+	else
+		task.spawn(function() pcall(function() remote:InvokeServer(table.unpack(args)) end) end)
+	end
+	return true
+end
+
+local function stopTagAura()
+	if trConn then trConn:Disconnect() trConn = nil end
+end
+
+local function startTagAura()
+	stopTagAura()
+	trConn = track(RunService.Heartbeat:Connect(function()
+		local myRoot, myHum = getRoot(), getHumanoid()
+		if not (myRoot and myHum and myHum.Health > 0) or myRoot.Anchored then return end
+		if not resolveRemoteByName(trCache, trRemoteName) then
+			trWarn("Tag Remote Aura: Remote Name is empty or not found")
+			return
+		end
+		if trArgSpec:gsub("%s", "") == "" then
+			trWarn("Tag Remote Aura: set Remote Args first (use the logger)")
+			return
+		end
+		local now = os.clock()
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if validTarget(plr) and now - (trLastHit[plr] or 0) >= trCooldown then
+				local char, _, theirRoot = aliveParts(plr)
+				if theirRoot then
+					local delta = theirRoot.Position - myRoot.Position
+					if delta.Magnitude <= trRange then
+						if trFace then
+							local flat = delta * Vector3.new(1, 0, 1)
+							if flat.Magnitude > 0.1 then
+								myRoot.CFrame = CFrame.lookAt(myRoot.Position, myRoot.Position + flat)
+							end
+						end
+						if fireTagRemote(plr, char, theirRoot, myRoot) then trLastHit[plr] = now end
+					end
+				end
+			end
+		end
+	end))
+end
+
+Combat:Toggle({Name = "Tag Remote Aura", Flag = "TR_On", Callback = function(v)
+	trOn = v
+	if v then startTagAura() else stopTagAura() end
+end})
+Combat:Slider({
+	Name = "Tag Range", Min = 4, Max = 30, Increment = 0.5, Default = 10, Suffix = "studs", Flag = "TR_Range",
+	Callback = function(v) trRange = v end,
+})
+Combat:Slider({
+	Name = "Tag Cooldown", Min = 0.2, Max = 5, Increment = 0.1, Default = 1, Suffix = "s", Flag = "TR_Cooldown",
+	Callback = function(v) trCooldown = v end,
+})
+Combat:Toggle({Name = "Face Target Before Tag", Flag = "TR_Face", Default = true, Callback = function(v) trFace = v end})
+Combat:Input({
+	Name = "Tag Remote Name", Placeholder = "from the logger", Default = "ZombieTag", Flag = "TR_Remote",
+	Callback = function(t)
+		trRemoteName = t:gsub("^%s+", ""):gsub("%s+$", "")
+		trCache = {}
+	end,
+})
+Combat:Input({
+	Name = "Tag Remote Args", Placeholder = "e.g. char,root", Flag = "TR_Args",
+	Callback = function(t) trArgSpec = t end,
+})
+onUnload(function() trOn = false stopTagAura() end)
+
 Combat:Section("Push Aura")
 
 local PushRules
@@ -184,28 +317,9 @@ end
 
 -- Remote name is unverified (guessed from the name); args are unknown until the logger shows them
 local remoteName, argSpec = "FinalShove", ""
-local remoteCache, lastResolveTry = nil, 0
-local function resolveRemote()
-	if remoteName == "" then return nil end
-	if remoteCache and remoteCache.Parent and remoteCache.Name == remoteName then return remoteCache end
-	remoteCache = nil
-	if os.clock() - lastResolveTry < 3 then return nil end
-	lastResolveTry = os.clock()
-	local direct = ReplicatedStorage:FindFirstChild(remoteName)
-	if direct and (direct:IsA("RemoteEvent") or direct:IsA("RemoteFunction")) then
-		remoteCache = direct
-		return remoteCache
-	end
-	for _, d in ipairs(game:GetDescendants()) do
-		if d.Name == remoteName and (d:IsA("RemoteEvent") or d:IsA("RemoteFunction")) then
-			remoteCache = d
-			break
-		end
-	end
-	return remoteCache
-end
+local remoteCache = {}
 
-local function buildArgs(plr, char, theirRoot, myRoot)
+local function buildPushArgs(plr, char, theirRoot, myRoot)
 	local args = {}
 	for token in argSpec:gmatch("[^,]+") do
 		token = token:lower():gsub("%s", "")
@@ -230,9 +344,9 @@ end
 
 local function firePush(plr, char, theirRoot, myRoot)
 	if argSpec:gsub("%s", "") == "" then return false end
-	local remote = resolveRemote()
+	local remote = resolveRemoteByName(remoteCache, remoteName)
 	if not remote then return false end
-	local args = buildArgs(plr, char, theirRoot, myRoot)
+	local args = buildPushArgs(plr, char, theirRoot, myRoot)
 	if remote:IsA("RemoteEvent") then
 		pcall(function() remote:FireServer(table.unpack(args)) end)
 	else
@@ -296,7 +410,7 @@ local function startPushAura()
 		acc = 0
 		local myRoot, myHum = getRoot(), getHumanoid()
 		if not (myRoot and myHum and myHum.Health > 0) or myRoot.Anchored then return end
-		if not resolveRemote() then
+		if not resolveRemoteByName(remoteCache, remoteName) then
 			warnThrottled("Push Aura: Push Remote Name is empty or not found")
 			return
 		end
@@ -362,8 +476,7 @@ Combat:Input({
 	Name = "Push Remote Name", Placeholder = "from the logger", Default = "FinalShove", Flag = "PA_Remote",
 	Callback = function(t)
 		remoteName = t:gsub("^%s+", ""):gsub("%s+$", "")
-		remoteCache = nil
-		lastResolveTry = 0
+		remoteCache = {}
 	end,
 })
 Combat:Input({
@@ -495,7 +608,7 @@ Combat:Toggle({Name = "Log Remote Calls (F9)", Callback = function(v)
 	logState.on = v
 end})
 Combat:Input({
-	Name = "Logger Name Filter", Placeholder = "e.g. push (blank = all)",
+	Name = "Logger Name Filter", Placeholder = "e.g. zombietag (blank = all)",
 	Callback = function(t) logFilter = t:lower():gsub("%s", "") end,
 })
 onUnload(function() logState.on = false end)
