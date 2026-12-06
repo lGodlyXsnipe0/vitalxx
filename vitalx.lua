@@ -3151,6 +3151,52 @@ Settings:Toggle({Name = "Anti AFK", Flag = "AntiAFK", Callback = function(v) ant
 Settings:Section("Other")
 Settings:Button("Destroy UI", Unload)
 
+Settings:Section("Auto Execute")
+
+local AUTOEXEC_FILE = "autoexec/VitalX_AutoExec.lua"
+
+local function autoExecStatus()
+	return canFiles and isfolder("autoexec") and isfile(AUTOEXEC_FILE)
+end
+
+local autoExecToggle
+autoExecToggle = Settings:Toggle({Name = "Auto Execute On Launch", Callback = function(v)
+	if not canFiles then
+		Notify("Your executor can't save files - Auto Execute isn't available", 4)
+		task.defer(autoExecToggle.Set, false)
+		return
+	end
+	if v then
+		if scriptURL == "" then
+			Notify("Type your Script URL above (Server section) first", 5)
+			task.defer(autoExecToggle.Set, false)
+			return
+		end
+		if not isfolder("autoexec") then
+			local ok = pcall(makefolder, "autoexec")
+			if not ok then
+				Notify("Couldn't create the autoexec folder - check your executor's autoexec location", 5)
+				task.defer(autoExecToggle.Set, false)
+				return
+			end
+		end
+		local src = string.format('loadstring(game:HttpGet(%q))()', scriptURL)
+		local ok = pcall(writefile, AUTOEXEC_FILE, src)
+		if ok then
+			Notify("Saved - this will run every time your executor/game launches", 4)
+		else
+			Notify("Couldn't write the autoexec file", 4)
+			task.defer(autoExecToggle.Set, false)
+		end
+	else
+		if canFiles and isfile(AUTOEXEC_FILE) then
+			pcall(delfile, AUTOEXEC_FILE)
+		end
+		Notify("Auto Execute turned off and removed", 3)
+	end
+end})
+autoExecToggle.Set(autoExecStatus())
+
 ---------------------------------------------------------------- Start
 configLoaded = true
 
