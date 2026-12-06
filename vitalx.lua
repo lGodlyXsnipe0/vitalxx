@@ -2317,7 +2317,7 @@ end -- Tools
 ---------------------------------------------------------------- Combat (loaded from GitHub)
 do
 	local COMBAT_URL = "https://raw.githubusercontent.com/lGodlyXsnipe0/vitalxx/main/Combat.lua"
-	local COMBAT_FILE = FOLDER .. "/Combat.lua" -- optional local fallback
+	local COMBAT_FILE = FOLDER .. "/Combat.lua" -- local fallback: workspace/VitalX/Combat.lua
 
 	local VX = {
 		CreateTab = CreateTab, Notify = Notify, track = track, onUnload = onUnload, new = new,
@@ -2325,26 +2325,35 @@ do
 		isAlive = function() return alive end,
 	}
 
-	local src
+	local src, why
 	local okGet, body = pcall(function() return game:HttpGet(COMBAT_URL) end)
-	if okGet and type(body) == "string" and #body > 0 then
+	if not okGet then
+		why = "HttpGet failed: " .. tostring(body)
+	elseif type(body) ~= "string" or #body < 500 or body:match("^%s*4%d%d") then
+		why = "bad download: " .. tostring(body):sub(1, 80)
+	else
 		src = body
-	elseif canFiles and isfile(COMBAT_FILE) then
+	end
+
+	if not src and canFiles and isfile(COMBAT_FILE) then
 		src = readfile(COMBAT_FILE)
+		why = nil
+		warn("[VitalX] using local Combat.lua fallback")
 	end
 
 	if not src then
-		Notify("Combat.lua could not be loaded (check the GitHub link)", 5)
+		warn("[VitalX] Combat not loaded - " .. tostring(why))
+		Notify("Combat not loaded: " .. tostring(why):sub(1, 60), 8)
 	else
 		local fn, compileErr = loadstring(src, "=VitalX_Combat")
 		if not fn then
 			warn("[VitalX] Combat.lua syntax error: " .. tostring(compileErr))
-			Notify("Combat.lua has a syntax error - see F9", 5)
+			Notify("Combat.lua syntax error - see F9", 8)
 		else
 			local ok, err = pcall(fn, VX)
 			if not ok then
 				warn("[VitalX] Combat tab failed: " .. tostring(err))
-				Notify("Combat tab failed to load - see F9", 5)
+				Notify("Combat tab failed - see F9", 8)
 			end
 		end
 	end
