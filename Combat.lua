@@ -27,6 +27,120 @@ local function aliveParts(plr)
 	if hum and root and hum.Health > 0 then return char, hum, root end
 end
 
+---------------------------------------------------------------- Zombie detection
+-- The game's real zombie marker is unknown, so this guesses from team names, attributes and value objects.
+-- Returns true (zombie), false (survivor) or nil (can't tell). Use "Print My Zombie Signals" to confirm.
+local zcMode = "Auto"
+local skipZombies = true
+
+local function nameHit(s)
+	s = tostring(s):lower()
+	return s:find("zomb", 1, true) or s:find("infect", 1, true)
+end
+
+local function survHit(s)
+	s = tostring(s):lower()
+	return s:find("surviv", 1, true) or s:find("human", 1, true) or s:find("alive", 1, true) or s:find("runner", 1, true)
+end
+
+local roleKeys = {"role", "team", "type", "state", "status", "class"}
+local function keyIs(k, list)
+	k = tostring(k):lower()
+	for _, w in ipairs(list) do
+		if k:find(w, 1, true) then return true end
+	end
+	return false
+end
+
+local function readFlag(inst)
+	for k, v in pairs(inst:GetAttributes()) do
+		if type(v) == "boolean" and nameHit(k) then return v end
+		if type(v) == "string" and keyIs(k, roleKeys) then
+			if nameHit(v) then return true end
+			if survHit(v) then return false end
+		end
+	end
+	for _, c in ipairs(inst:GetChildren()) do
+		if c:IsA("BoolValue") and nameHit(c.Name) then return c.Value end
+		if c:IsA("StringValue") and keyIs(c.Name, roleKeys) then
+			if nameHit(c.Value) then return true end
+			if survHit(c.Value) then return false end
+		end
+	end
+	return nil
+end
+
+local zCache = setmetatable({}, {__mode = "k"})
+local function isZombie(plr)
+	local e = zCache[plr]
+	local now = os.clock()
+	if e and now - e.t < 0.25 then return e.v end
+	local result
+	local team = plr.Team
+	if team then
+		if nameHit(team.Name) then
+			result = true
+		elseif survHit(team.Name) then
+			result = false
+		end
+	end
+	if result == nil then result = readFlag(plr) end
+	if result == nil and plr.Character then result = readFlag(plr.Character) end
+	zCache[plr] = {t = now, v = result}
+	return result
+end
+
+local lastZWarn = 0
+local function amZombie()
+	if zcMode == "Always" then return true end
+	local z = isZombie(LocalPlayer)
+	if z == nil then
+		if os.clock() - lastZWarn > 15 then
+			lastZWarn = os.clock()
+			Notify("Can't tell if you're a zombie - set Zombie Check to Always, or press Print My Zombie Signals", 6)
+		end
+		return false
+	end
+	return z
+end
+
+local function targetOK(plr)
+	if not validTarget(plr) then return false end
+	if skipZombies and isZombie(plr) == true then return false end
+	return true
+end
+
+local function dumpSignals()
+	local function p(...) print("[VitalX zombie]", ...) end
+	p("Team:", LocalPlayer.Team and LocalPlayer.Team.Name or "none")
+	for k, v in pairs(LocalPlayer:GetAttributes()) do p("player attr", k, tostring(v)) end
+	local char = LocalPlayer.Character
+	if char then
+		for k, v in pairs(char:GetAttributes()) do p("char attr", k, tostring(v)) end
+	end
+	local n = 0
+	for _, c in ipairs(LocalPlayer:GetChildren()) do
+		n += 1
+		if n > 40 then break end
+		p("player child", c.Name, c.ClassName, c:IsA("ValueBase") and tostring(c.Value) or "")
+		if c.Name == "leaderstats" then
+			for _, s in ipairs(c:GetChildren()) do
+				p("  leaderstat", s.Name, s:IsA("ValueBase") and tostring(s.Value) or "")
+			end
+		end
+	end
+	if char then
+		n = 0
+		for _, c in ipairs(char:GetChildren()) do
+			n += 1
+			if n > 40 then break end
+			p("char child", c.Name, c.ClassName, c:IsA("ValueBase") and tostring(c.Value) or "")
+		end
+	end
+	p("detected as zombie:", tostring(isZombie(LocalPlayer)))
+	Notify("Zombie signals printed to F9", 3)
+end
+
 -- Hitbox boxes: separate invisible anchored parts that follow a root part.
 -- The real character is never resized, welded to, or anchored.
 local function syncBox(store, key, root, size, transp)
@@ -65,6 +179,18 @@ local function sweepBoxes(store)
 		if typeof(key) == "Instance" and not key.Parent then dropBox(store, key) end
 	end
 end
+
+Combat:Section("Zombie Check")
+
+Combat:Choice({
+	Name = "Zombie Check", Options = {"Auto", "Always"}, Default = "Auto", Flag = "ZC_Mode",
+	Callback = function(v) zcMode = v end,
+})
+Combat:Toggle({
+	Name = "Skip Targets Who Are Already Zombies", Flag = "ZC_SkipZ", Default = true,
+	Callback = function(v) skipZombies = v end,
+})
+Combat:Button("Print My Zombie Signals (F9)", dumpSignals)
 
 Combat:Section("Hitbox")
 
@@ -144,9 +270,10 @@ Combat:Toggle({Name = "Tag Aura (auto touch)", Flag = "AuraOn", Callback = funct
 		local root = getRoot()
 		local hum = getHumanoid()
 		if not (root and hum and hum.Health > 0) then return end
+		if not amZombie() then return end
 		local now = os.clock()
 		for _, plr in ipairs(Players:GetPlayers()) do
-			if validTarget(plr) then
+			if targetOK(plr) then
 				local _, _, theirRoot = aliveParts(plr)
 				if theirRoot and (theirRoot.Position - root.Position).Magnitude <= auraRange
 					and now - (lastTouch[plr] or 0) > 0.25 then
@@ -235,18 +362,16 @@ local function fireTagRemote(plr, char, theirRoot, myRoot)
 	return true
 end
 
--- Short teleport next to the target, fire, then go back to where you were
+-- Short teleport directly onto the target, fire, then go back to where you were
 local function snapTag(plr, char, theirRoot, myRoot)
 	trBusy = true
 	local origin = myRoot.CFrame
 	pcall(function()
-		local away = (myRoot.Position - theirRoot.Position) * Vector3.new(1, 0, 1)
-		away = away.Magnitude > 0.1 and away.Unit or Vector3.new(0, 0, 1)
-		local spot = theirRoot.Position + away * 2.5
-		myRoot.CFrame = CFrame.lookAt(spot, Vector3.new(theirRoot.Position.X, spot.Y, theirRoot.Position.Z))
+		myRoot.CFrame = theirRoot.CFrame -- directly on them
 		myRoot.AssemblyLinearVelocity = Vector3.zero
 		task.wait(0.1)
 		if not (isAlive() and trOn and theirRoot.Parent and myRoot.Parent) then return end
+		myRoot.CFrame = theirRoot.CFrame -- re-snap in case they moved during the wait
 		if fireTagRemote(plr, char, theirRoot, myRoot) then trLastHit[plr] = os.clock() end
 		task.wait(0.1)
 	end)
@@ -267,6 +392,7 @@ local function startTagAura()
 		if trBusy then return end
 		local myRoot, myHum = getRoot(), getHumanoid()
 		if not (myRoot and myHum and myHum.Health > 0) or myRoot.Anchored then return end
+		if not amZombie() then return end
 		if not resolveRemoteByName(trCache, trRemoteName) then
 			trWarn("Tag Remote Aura: Remote Name is empty or not found")
 			return
@@ -277,7 +403,7 @@ local function startTagAura()
 		end
 		local now = os.clock()
 		for _, plr in ipairs(Players:GetPlayers()) do
-			if validTarget(plr) and now - (trLastHit[plr] or 0) >= trCooldown then
+			if targetOK(plr) and now - (trLastHit[plr] or 0) >= trCooldown then
 				local char, _, theirRoot = aliveParts(plr)
 				if theirRoot then
 					local delta = theirRoot.Position - myRoot.Position
@@ -315,7 +441,7 @@ Combat:Slider({
 	Callback = function(v) trCooldown = v end,
 })
 Combat:Toggle({Name = "Face Target Before Tag", Flag = "TR_Face", Default = true, Callback = function(v) trFace = v end})
-Combat:Toggle({Name = "Snap To Target (teleport next to them)", Flag = "TR_Snap", Callback = function(v) trSnap = v end})
+Combat:Toggle({Name = "Snap To Target (teleport onto them)", Flag = "TR_Snap", Callback = function(v) trSnap = v end})
 Combat:Slider({
 	Name = "Tag Snap Range", Min = 10, Max = 80, Increment = 1, Default = 30, Suffix = "studs", Flag = "TR_SnapRange",
 	Callback = function(v) trSnapRange = v end,
@@ -475,7 +601,7 @@ local function startPushAura()
 						end
 						if accepted then
 							if firePush(plr, char, theirRoot, myRoot) then lastPush[plr] = now end
-						elseif paSnap then
+						elseif paSnap and amZombie() then
 							task.spawn(snapPush, plr, char, theirRoot, myRoot)
 							break
 						end
