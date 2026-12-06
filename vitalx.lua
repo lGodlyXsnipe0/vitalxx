@@ -2359,6 +2359,1034 @@ do
 	end
 end
 
+---------------------------------------------------------------- Bite or Boom (remote features, live panel, ESP)
+-- Remote names, arguments and attributes come from the decompiled client scripts of this game.
+-- Own function + xpcall: no extra top-level locals, and an error here cannot stop the rest of the menu.
+xpcall(function()
+	local GAME_ID = 10779289518
+	if game.GameId ~= GAME_ID then return end
+
+	local RS = game:GetService("ReplicatedStorage")
+	local CollectionService = game:GetService("CollectionService")
+	local LP = LocalPlayer
+
+	local CFG = {
+		Remotes = {
+			Daily = "DailyRewardRemote", Quests = "RewardsQuestsRemote", Products = "RoundProductRemote",
+			Settings = "SettingsRemote", Revive = "ReviveRemote", Wheel = "WheelRemote", AFK = "AFKRemote",
+			Skins = "SkinsRemote", KillFx = "KillFxRemote", SkinCrate = "SkinCrateEvent",
+			GroupChest = "GroupChestEvent", PlaytimeReward = "PlaytimeReward", FriendInvite = "FriendInviteRemote",
+			FX = "ZombieFX", Training = "TrainingEvent", Shutdown = "SoftShutdown", Chat = "ChatAnnounce",
+			AdminMsg = "AdminGlobal", Troll = "TrollFX", Fling = "FlingAllFX", LimitedNotice = "LimitedSkinNotice",
+		},
+		Optional = {Shutdown = true, AdminMsg = true, LimitedNotice = true, Troll = true, Fling = true, Chat = true},
+		ProductKeys = {"Speed", "Shield", "BigZombie"}, -- ShopConfig.RoundProducts / ConsoleSupport
+		ObbyButton = {"ObbyRewardButton", "Button"},     -- Workspace.ObbyRewardButton.Button (touch)
+		ObbyRewardDefault = 67,                          -- ObbyRewardTimer
+		FuseWarn = 5,                                    -- ZombieClient.blowFX
+		BaconDefaultSeconds = 600,                       -- BaconDisplayClient
+		MusicDefault = 50,                               -- RewardsQuestsClient
+		LoopSeconds = 3,        -- mine
+		ResendGuard = 10,       -- mine
+		MaxAttempts = 3,        -- mine
+		MaxHighlights = 20,     -- mine
+		WheelTimeoutFallback = 10, -- mine
+		PromptWait = 4,         -- mine
+		GroupSkinWait = 2,      -- mine
+		BoardRows = 10,         -- mine
+		ColorZombie = Color3.fromRGB(255, 70, 70),
+		ColorSurvivor = Color3.fromRGB(80, 235, 110),
+		ColorFinal = Color3.fromRGB(255, 205, 40),
+		ColorLobby = Color3.fromRGB(190, 190, 205),
+	}
+
+	local R = {}
+	local RQC, WheelCfg, SkinsCfg, KillFxCfg, DailyCfg, GameModesCfg, LimitedMod, LimitedInst
+	local toggles = {AutoDaily = false, AutoPlaytime = false, AutoQuests = false, AutoObby = false,
+		AutoWheel = false, AutoRevive = false, Alerts = false}
+	local sentAt, attempts, gaveUp = {}, {}, {}
+	local lastSpins, wheelBusy = nil, false
+	local revivePending, lastReviveSend = false, 0
+	local lastFeed, lastLine = "", ""
+	local crateResult, groupResult = nil, nil
+	local voteCursor = 0
+	local lastVolume = {Set_Music = CFG.MusicDefault, Set_SFX = CFG.MusicDefault}
+	local cashStart
+	local fuseAlerted = false
+	local esp, espOn, espFilter = {}, false, 1
+	local FILTERS = {"All", "Zombies", "Survivors"}
+	local hudLabel
+
+	local function say(t, toast)
+		t = tostring(t)
+		lastLine = t
+		print("[VX] " .. t)
+		if toast then Notify(t, 4) end
+	end
+	local function alert(t) if toggles.Alerts then say(t, true) end end
+
+	local function resetClaims()
+		table.clear(attempts)
+		table.clear(gaveUp)
+		lastSpins = nil
+	end
+
+	local function roundValue(name)
+		local ri = RS:FindFirstChild("RoundInfo")
+		local v = ri and ri:FindFirstChild(name)
+		return v and v.Value or nil
+	end
+	local function inRound() return roundValue("Phase") == "Round" and LP:GetAttribute("Role") ~= nil end
+	local function inLobby() return LP:GetAttribute("Role") == nil and LP:GetAttribute("InRound") ~= true end
+	local function wheelSpinsNow() return (LP:GetAttribute("WheelSpins") or 0) + (LP:GetAttribute("FreeSpin") and 1 or 0) end
+	local function wheelTimeout()
+		if WheelCfg and type(WheelCfg.SpinTime) == "number" then return WheelCfg.SpinTime + 4 end
+		return CFG.WheelTimeoutFallback
+	end
+	local function playtimeClaimed(i)
+		local v = (LP:GetAttribute("PlaytimeClaimed") or 0) / 2 ^ (i - 1)
+		return math.floor(v) % 2 == 1
+	end
+	local function fmtT(s)
+		s = math.max(0, math.floor(s))
+		local h, m, sec = s // 3600, s % 3600 // 60, s % 60
+		if h > 0 then return string.format("%d:%02d:%02d", h, m, sec) end
+		return string.format("%d:%02d", m, sec)
+	end
+	local function nextPlaytime() -- nil unknown, 0 claimable, else seconds; second value = cash of that reward
+		if not RQC then return nil end
+		local joined = LP:GetAttribute("JoinTime")
+		if type(joined) ~= "number" then return nil end
+		local elapsed = workspace:GetServerTimeNow() - joined
+		local best, bestCash
+		for i, v in ipairs(RQC.Playtime) do
+			if type(v) == "table" and type(v.minutes) == "number" and not playtimeClaimed(i) then
+				local left = v.minutes * 60 - elapsed
+				if left <= 0 then return 0, v.cash end
+				if not best or left < best then best, bestCash = left, v.cash end
+			end
+		end
+		return best, bestCash
+	end
+	local function csvList(attr, default)
+		local s = LP:GetAttribute(attr)
+		if type(s) ~= "string" then s = default end
+		local t = {}
+		for id in s:gmatch("[^,]+") do t[#t + 1] = id end
+		return t
+	end
+	local function modeName(id)
+		local m = id ~= nil and GameModesCfg and GameModesCfg.ById[id]
+		return tostring(m and m.name or id)
+	end
+	local function itemName(cfg, id)
+		local e = cfg and cfg.ById and cfg.ById[id]
+		return tostring(e and e.name or id)
+	end
+	local function cashValue()
+		local ls = LP:FindFirstChild("leaderstats")
+		local c = ls and ls:FindFirstChild("Cash")
+		return c and type(c.Value) == "number" and c.Value or nil
+	end
+	local function winsValue()
+		local ls = LP:FindFirstChild("leaderstats")
+		local w = ls and ls:FindFirstChild("Wins")
+		if w and type(w.Value) == "number" then return w.Value end
+		return LP:GetAttribute("Stat_Wins") or 0
+	end
+	local function freeRoot()
+		if currentTween then currentTween:Cancel() end
+		local root = getRoot()
+		if root then root.Anchored = false end
+		return root
+	end
+
+	------------------------------------------------------------ remotes / configs
+	local hookRemote
+	local function loadRemote(key, name)
+		local r = RS:WaitForChild(name, 15)
+		if not alive then return end
+		if r and (r:IsA("RemoteEvent") or r:IsA("UnreliableRemoteEvent")) then
+			R[key] = r
+			hookRemote(key, r)
+		elseif not CFG.Optional[key] then
+			warn("[VX] remote " .. name .. " missing or unexpected class: " .. (r and r.ClassName or "nil"))
+		end
+	end
+	local function loadModule(name, check)
+		local inst = RS:WaitForChild(name, 15)
+		if not inst then warn("[VX] " .. name .. " not found") return nil end
+		local ok, cfg = pcall(require, inst)
+		if ok and type(cfg) == "table" and check(cfg) then return cfg, inst end
+		warn("[VX] " .. name .. " unavailable or unexpected shape")
+		return nil
+	end
+	local function loadConfigs()
+		RQC = loadModule("RewardsQuestsConfig", function(c) return type(c.Playtime) == "table" and type(c.Quests) == "table" end)
+		WheelCfg = loadModule("WheelConfig", function(c) return type(c.Segments) == "table" end)
+		LimitedMod, LimitedInst = loadModule("LimitedConfig", function(c) return type(c.Bundles) == "table" end)
+		SkinsCfg = loadModule("SkinsConfig", function(c) return type(c.Skins) == "table" and type(c.Rarities) == "table" and type(c.ById) == "table" end)
+		KillFxCfg = loadModule("KillFxConfig", function(c) return type(c.Effects) == "table" and type(c.ById) == "table" end)
+		DailyCfg = loadModule("DailyRewardsConfig", function(c) return type(c.Days) == "table" end)
+		GameModesCfg = loadModule("GameModes", function(c) return type(c.ById) == "table" end)
+	end
+
+	------------------------------------------------------------ ESP
+	local function clearEsp(plr)
+		local o = esp[plr]
+		if o then
+			pcall(function() o.hl:Destroy() end)
+			pcall(function() o.bb:Destroy() end)
+			esp[plr] = nil
+		end
+	end
+	local function makeEsp(plr, ch, head)
+		local hl = Instance.new("Highlight")
+		hl.Name = "VXHighlight"
+		hl.Adornee = ch
+		hl.FillTransparency = 0.65
+		hl.OutlineTransparency = 0
+		hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+		hl.Parent = guiParent
+
+		local bb = Instance.new("BillboardGui")
+		bb.Name = "VXLabel"
+		bb.Adornee = head
+		bb.AlwaysOnTop = true
+		bb.Size = UDim2.fromOffset(230, 38)
+		bb.StudsOffset = Vector3.new(0, 2.6, 0)
+		bb.Parent = guiParent
+
+		local tl = Instance.new("TextLabel")
+		tl.Size = UDim2.fromScale(1, 1)
+		tl.BackgroundTransparency = 1
+		tl.Font = Enum.Font.GothamBold
+		tl.TextSize = 13
+		tl.TextStrokeTransparency = 0.4
+		tl.Parent = bb
+		esp[plr] = {hl = hl, bb = bb, tl = tl, char = ch}
+	end
+	local function updateEsp()
+		local root = getRoot()
+		local entries = {}
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if plr ~= LP then
+				local ch = plr.Character
+				local head = ch and ch:FindFirstChild("Head")
+				if not head then
+					clearEsp(plr)
+				else
+					local role = plr:GetAttribute("Role")
+					local zombie = role == "Zombie" or ch:GetAttribute("IsZombie") == true
+					local final = role == "Final"
+					local training = LP:GetAttribute("Training") == true and plr:GetAttribute("Training") == true
+					local survivor = (role == "Survivor") or (training and not zombie)
+					local pass = espFilter == 1 or (espFilter == 2 and zombie) or (espFilter == 3 and survivor and not zombie)
+					if not pass then
+						clearEsp(plr)
+					else
+						local hrp = ch:FindFirstChild("HumanoidRootPart")
+						local dist = (root and hrp) and (hrp.Position - root.Position).Magnitude or nil
+						entries[#entries + 1] = {plr = plr, ch = ch, head = head, role = role, zombie = zombie,
+							survivor = survivor, final = final, training = training, dist = dist}
+					end
+				end
+			end
+		end
+		table.sort(entries, function(a, b) return (a.dist or math.huge) < (b.dist or math.huge) end)
+		for i, e in ipairs(entries) do
+			local o = esp[e.plr]
+			if o and o.char ~= e.ch then clearEsp(e.plr) o = nil end
+			if not o then makeEsp(e.plr, e.ch, e.head) o = esp[e.plr] end
+			local col = e.zombie and CFG.ColorZombie or (e.final and CFG.ColorFinal)
+				or (e.survivor and CFG.ColorSurvivor) or CFG.ColorLobby
+			o.hl.Enabled = i <= CFG.MaxHighlights
+			o.hl.FillColor, o.hl.OutlineColor, o.tl.TextColor3 = col, col, col
+			local hum = e.ch:FindFirstChildOfClass("Humanoid")
+			local fuse = e.ch:GetAttribute("FuseLeft")
+			local fuseTxt = ""
+			if type(fuse) == "number" then
+				fuseTxt = "  fuse " .. math.floor(fuse) .. ((e.zombie and fuse <= CFG.FuseWarn) and " !" or "")
+			end
+			local bites = e.plr:GetAttribute("RoundBites") -- InfectedVSClient
+			local bitesTxt = (e.zombie and type(bites) == "number") and ("  bites " .. bites) or ""
+			local tag = e.role or (e.training and (e.zombie and "Zombie (training)" or "Training")) or "Lobby"
+			o.tl.Text = string.format("%s [%s]%s%s%s%s", e.plr.Name, tostring(tag),
+				hum and ("  " .. math.ceil(hum.Health) .. "hp") or "", fuseTxt, bitesTxt,
+				e.dist and ("  " .. math.floor(e.dist) .. "st") or "")
+		end
+	end
+	track(Players.PlayerRemoving:Connect(clearEsp))
+	onUnload(function() for plr in pairs(esp) do clearEsp(plr) end end)
+
+	------------------------------------------------------------ vote pads
+	local function voteCount(model)
+		local w = model:FindFirstChild("Window")
+		local cg = w and w:FindFirstChild("CardGui")
+		local card = cg and cg:FindFirstChild("Card")
+		local c = card and card:FindFirstChild("Count")
+		return (c and c:IsA("TextLabel")) and c.Text or nil
+	end
+	local function voteOptions()
+		local mv = workspace:FindFirstChild("MapVote")
+		local list = {}
+		if mv then
+			for _, m in ipairs(mv:GetChildren()) do
+				if m:IsA("Model") then
+					local pad = m:FindFirstChild("Pad")
+					if pad and pad:IsA("BasePart") then
+						list[#list + 1] = {model = m, pad = pad, index = m:GetAttribute("Index"),
+							map = m:GetAttribute("MapId"), mode = m:GetAttribute("ModeId"), count = voteCount(m)}
+					end
+				end
+			end
+		end
+		table.sort(list, function(a, b) return (tonumber(a.index) or 0) < (tonumber(b.index) or 0) end)
+		return list, mv
+	end
+
+	------------------------------------------------------------ live panel text
+	local function stockText()
+		local parts = {}
+		for _, k in ipairs(CFG.ProductKeys) do parts[#parts + 1] = k .. " " .. tostring(LP:GetAttribute("RP_" .. k) or 0) end
+		return table.concat(parts, ", ")
+	end
+	local function limitedText()
+		if not (LimitedMod and LimitedInst) then return "-" end
+		local parts = {}
+		for _, b in ipairs(LimitedMod.Bundles) do
+			if type(b) == "table" and type(b.key) == "string" and (not b.endsAt or os.time() < b.endsAt) then
+				local left = LimitedInst:GetAttribute("Left_" .. b.key) or b.stock
+				local total = LimitedInst:GetAttribute("Stock_" .. b.key) or b.stock
+				parts[#parts + 1] = b.key .. " " .. tostring(left) .. "/" .. tostring(total)
+			end
+		end
+		return #parts > 0 and table.concat(parts, ", ") or "-"
+	end
+	local function dailyText()
+		local day = LP:GetAttribute("Daily_Day") or 1
+		local d = DailyCfg and DailyCfg.Days[day]
+		local reward = "?"
+		if type(d) == "table" then
+			if d.kind == "Cash" then reward = "$" .. tostring(d.amount) else reward = tostring(d.text or d.id or d.kind) end
+		end
+		if LP:GetAttribute("Daily_Ready") == true then
+			return string.format("Daily day %s READY (%s)", tostring(day), reward)
+		end
+		local nextAt = LP:GetAttribute("Daily_NextAt")
+		return string.format("Daily day %s: %s in %s", tostring(day), reward,
+			type(nextAt) == "number" and fmtT(nextAt - workspace:GetServerTimeNow()) or "?")
+	end
+	local function questText()
+		if not RQC then return "-" end
+		local parts = {}
+		for _, q in ipairs(RQC.Quests) do
+			if type(q) == "table" and q.id ~= nil and type(q.goal) == "number" then
+				local p = math.clamp(LP:GetAttribute("Q_" .. q.id) or 0, 0, q.goal)
+				local mark = LP:GetAttribute("QC_" .. q.id) and " done" or (p >= q.goal and " CLAIM" or "")
+				parts[#parts + 1] = string.format("%s %d/%d%s", tostring(q.id), p, q.goal, mark)
+			end
+		end
+		return #parts > 0 and table.concat(parts, ", ") or "-"
+	end
+	local function sessionPlaytime()
+		local start = LP:GetAttribute("Stat_SessionStart")
+		return (LP:GetAttribute("Stat_Playtime") or 0) + (type(start) == "number" and workspace:GetServerTimeNow() - start or 0)
+	end
+	local function playtimeText(s)
+		s = math.floor(s)
+		local h, m = s // 3600, s % 3600 // 60
+		return h > 0 and (h .. "h " .. m .. "m") or (m .. "m")
+	end
+	local function roleCounts()
+		local s, z, f = 0, 0, 0
+		for _, p in ipairs(Players:GetPlayers()) do
+			local r = p:GetAttribute("Role")
+			if r == "Survivor" then s += 1 elseif r == "Zombie" then z += 1 elseif r == "Final" then f += 1 end
+		end
+		return s, z, f
+	end
+	local function extraText()
+		local parts = {}
+		if LP:GetAttribute("ZombieWaiting") == true then
+			local at = LP:GetAttribute("ZombieReleaseAt")
+			parts[#parts + 1] = "Zombie release " .. (type(at) == "number" and fmtT(at - workspace:GetServerTimeNow()) or "?")
+		end
+		if roundValue("Phase") == "Results" then
+			local win, surv = roundValue("WinTeam"), roundValue("Survived")
+			if win and win ~= "" then
+				parts[#parts + 1] = "Result " .. tostring(win) .. ((type(surv) == "string" and surv ~= "") and (" | survived " .. surv) or "")
+			end
+		end
+		local bacon = SkinsCfg and SkinsCfg.ById.BaconZombie
+		if bacon and not table.find(csvList("OwnedSkins", ""), "BaconZombie") then
+			local total = bacon.timed or CFG.BaconDefaultSeconds
+			local play = math.clamp(LP:GetAttribute("BaconPlay") or 0, 0, total)
+			parts[#parts + 1] = "Bacon skin " .. fmtT(total - play) .. " left"
+		end
+		if inLobby() then
+			local opts, mv = voteOptions()
+			if #opts > 0 and not (mv and mv:GetAttribute("Hidden")) then
+				local v = {}
+				for _, o in ipairs(opts) do
+					v[#v + 1] = tostring(o.index) .. ":" .. tostring(o.map) .. (o.mode and ("(" .. modeName(o.mode) .. ")") or "")
+						.. (o.count and (" x" .. o.count) or "")
+				end
+				parts[#parts + 1] = "Vote[" .. tostring(LP:GetAttribute("MapVote")) .. "] " .. table.concat(v, " ")
+			end
+		end
+		if lastFeed ~= "" then parts[#parts + 1] = "Feed: " .. lastFeed end
+		return #parts > 0 and table.concat(parts, " | ") or "-"
+	end
+	local function updateHud()
+		if not hudLabel then return end
+		local cash = cashValue()
+		if cash and not cashStart then cashStart = cash end
+		local gain = (cash and cashStart) and (cash - cashStart) or nil
+		local cashTxt = LP:GetAttribute("InfiniteCash") and "inf" or (cash and tostring(cash) or "?")
+
+		local pt, ptCash = nextPlaytime()
+		local ptTxt = pt == nil and "?" or (pt == 0 and "CLAIM" or fmtT(pt))
+		if pt ~= nil and type(ptCash) == "number" then ptTxt = ptTxt .. " ($" .. ptCash .. ")" end
+		local qr = LP:GetAttribute("QuestResetAt")
+		local qrTxt = type(qr) == "number" and fmtT(qr - workspace:GetServerTimeNow()) or "?"
+		local ob = LP:GetAttribute("ObbyRewardReadyAt")
+		local obTxt = type(ob) ~= "number" and "?" or (ob <= workspace:GetServerTimeNow() and "READY" or fmtT(ob - workspace:GetServerTimeNow()))
+		local s, z, f = roleCounts()
+
+		local mode = roundValue("Mode")
+		local mi = mode ~= nil and GameModesCfg and GameModesCfg.ById[mode]
+		local modeTxt = tostring(mode)
+		if mi then modeTxt = tostring(mi.name or mode) .. " " .. tostring(mi.roundTime or "?") .. "s" end
+		local myBites = LP:GetAttribute("RoundBites")
+
+		hudLabel.Text = table.concat({
+			string.format("Phase %s | Map %s | Mode %s | Time %s | Role %s%s", tostring(roundValue("Phase")),
+				tostring(roundValue("MapName")), modeTxt, tostring(roundValue("TimeLeft")), tostring(LP:GetAttribute("Role")),
+				LP:GetAttribute("Training") == true and " (Training)" or ""),
+			string.format("%s | %s | CD %s", tostring(roundValue("Status") or ""), tostring(roundValue("Event") or ""),
+				tostring(roundValue("Countdown") or "")),
+			string.format("S%d Z%d F%d | Win %s | Cash %s%s | Streak %s", s, z, f, tostring(roundValue("WinTeam") or "-"),
+				cashTxt, gain and string.format(" (%+d)", gain) or "", tostring(LP:GetAttribute("Stat_WinStreak") or 0)),
+			string.format("Spins %d | Revive %s | VIP %s | Boost %s%% | Jumpscares %s", wheelSpinsNow(),
+				tostring(LP:GetAttribute("ReviveCredits") or 0), LP:GetAttribute("Pass_VIP") == true and "yes" or "no",
+				tostring(LP:GetAttribute("FriendBoost") or 0), tostring(LP:GetAttribute("JumpscareCharges") or 0)),
+			string.format("Wins %s | Deaths %s | Bites %s%s | Played %s", tostring(winsValue()),
+				tostring(LP:GetAttribute("Stat_Deaths") or 0), tostring(LP:GetAttribute("Stat_Bites") or 0),
+				type(myBites) == "number" and (" (round " .. myBites .. ")") or "", playtimeText(sessionPlaytime())),
+			string.format("Playtime %s | Quests reset %s | Obby %s", ptTxt, qrTxt, obTxt),
+			"Quests: " .. questText(),
+			dailyText(),
+			"Stock: " .. stockText(),
+			"Limited: " .. limitedText(),
+			extraText(),
+			"Last: " .. (lastLine ~= "" and lastLine or "-"),
+		}, "\n")
+
+		local ch = LP.Character
+		local fuse = ch and ch:GetAttribute("FuseLeft")
+		if ch and ch:GetAttribute("IsZombie") == true and type(fuse) == "number" and fuse <= CFG.FuseWarn then
+			if not fuseAlerted then
+				fuseAlerted = true
+				alert("Your fuse: " .. math.floor(fuse) .. "s left")
+			end
+		else
+			fuseAlerted = false
+		end
+	end
+
+	track(LP:GetAttributeChangedSignal("Role"):Connect(function()
+		alert("Role: " .. tostring(LP:GetAttribute("Role") or "none"))
+	end))
+
+	------------------------------------------------------------ remote hooks
+	hookRemote = function(key, remote)
+		if key == "Revive" then
+			track(remote.OnClientEvent:Connect(function(kind, secs)
+				if kind == "Offer" then
+					local credits = LP:GetAttribute("ReviveCredits") or 0
+					if toggles.AutoRevive and credits > 0 then
+						if os.clock() - lastReviveSend < 0.8 then return end
+						lastReviveSend = os.clock()
+						remote:FireServer("UseCredit") -- never "Buying"
+						revivePending = true
+						say("Revive offered, UseCredit sent (" .. credits .. " credits)")
+						task.delay(tonumber(secs) or 8, function()
+							if alive and revivePending then
+								revivePending = false
+								say("UseCredit sent but no 'Revived' event before the offer ended")
+							end
+						end)
+					else
+						say("Revive offered (credits: " .. credits .. ", auto " .. (toggles.AutoRevive and "on" or "off") .. ")")
+					end
+				elseif kind == "Revived" then
+					revivePending = false
+					say("Revived (server confirmed)")
+				end
+			end))
+		elseif key == "Wheel" then
+			track(remote.OnClientEvent:Connect(function(kind, idx, text)
+				if kind == "Prize" then
+					wheelBusy = false
+					local seg = WheelCfg and type(idx) == "number" and WheelCfg.Segments[idx]
+					say("Wheel prize: " .. tostring(seg and seg.title or idx) .. " / " .. tostring(text) .. " (spins left " .. wheelSpinsNow() .. ")")
+				end
+			end))
+		elseif key == "Daily" then
+			track(remote.OnClientEvent:Connect(function(kind, day)
+				if kind == "Claimed" then
+					say("Daily day " .. tostring(day) .. " claimed (server confirmed)")
+				elseif kind == "Skipped" then
+					say(day == "All" and "Daily: all rewards claimed (skip)" or "Daily: a day was skipped")
+				end
+			end))
+		elseif key == "Products" then
+			track(remote.OnClientEvent:Connect(function(kind, text)
+				if kind == "Msg" then say("Server: " .. tostring(text)) end
+			end))
+		elseif key == "Skins" or key == "KillFx" then
+			track(remote.OnClientEvent:Connect(function(kind, id, dup, cash)
+				if kind == "Won" then
+					say(string.format("Won %s: %s%s", key == "Skins" and "skin" or "kill effect",
+						itemName(key == "Skins" and SkinsCfg or KillFxCfg, id),
+						dup and (" (duplicate, +$" .. tostring(cash or 0) .. ")") or " (NEW)"))
+				end
+			end))
+		elseif key == "SkinCrate" then
+			track(remote.OnClientEvent:Connect(function(kind)
+				if kind == "Opened" or kind == "NotEnough" then crateResult = kind end
+			end))
+		elseif key == "GroupChest" then
+			track(remote.OnClientEvent:Connect(function(kind, a)
+				if kind == "claimed" then
+					groupResult = tonumber(a) or 0
+				elseif kind == "prompt" then
+					say("Group chest asked you to join group " .. tostring(a) .. " (the game shows its own prompt)")
+				end
+			end))
+		elseif key == "PlaytimeReward" then
+			track(remote.OnClientEvent:Connect(function(kind, id)
+				if kind == "Unlocked" then say("Playtime unlock: " .. itemName(SkinsCfg, id)) end
+			end))
+		elseif key == "FriendInvite" then
+			track(remote.OnClientEvent:Connect(function(kind, amount, who)
+				if kind == "Reward" then say("Friend invite reward +$" .. tostring(amount) .. " (" .. tostring(who or "friend") .. ")") end
+			end))
+		elseif key == "Training" then
+			track(remote.OnClientEvent:Connect(function(kind, a, b)
+				if kind == "Start" then
+					alert("Training started")
+				elseif kind == "Zombie" then
+					alert("Training: @" .. (typeof(a) == "Instance" and a.Name or "someone") .. " is the zombie" .. (b == "tagged" and " (tagged)" or ""))
+				elseif kind == "Blew" then
+					alert("Training: @" .. (typeof(a) == "Instance" and a.Name or "someone") .. "'s bomb ran out")
+				elseif kind == "End" then
+					alert(a == "round" and "Training stopped, the round is starting" or "Training ended")
+				end
+			end))
+		elseif key == "Shutdown" then
+			track(remote.OnClientEvent:Connect(function(kind)
+				if kind == "Shutdown" then say("Server restart (soft shutdown) announced, you will be sent back automatically", true) end
+			end))
+		elseif key == "Chat" then
+			track(remote.OnClientEvent:Connect(function(text)
+				if type(text) == "string" then say("Announcement: " .. text) end
+			end))
+		elseif key == "AdminMsg" then
+			track(remote.OnClientEvent:Connect(function(t)
+				if type(t) == "table" then
+					say("Admin message" .. ((t.name and t.name ~= "") and (" from " .. tostring(t.name)) or "") .. ": " .. tostring(t.text or ""))
+				end
+			end))
+		elseif key == "LimitedNotice" then
+			track(remote.OnClientEvent:Connect(function(text)
+				if type(text) == "string" then say("Limited stand: " .. text) end
+			end))
+		elseif key == "Troll" then -- listen only
+			track(remote.OnClientEvent:Connect(function(kind, a, b, c, d)
+				if kind == "NukeWarn" and typeof(c) == "Vector3" then
+					alert((b and "You" or tostring(a)) .. " launched a NUKE, impact in about " .. tostring(tonumber(d) or 4.5) .. "s")
+				elseif kind == "Jumpscare" then
+					alert(tostring(a) .. " jumpscared you")
+				end
+			end))
+		elseif key == "Fling" then -- listen only
+			track(remote.OnClientEvent:Connect(function(name, isMe)
+				alert((isMe and "You" or tostring(name)) .. " used FLING ALL")
+			end))
+		elseif key == "FX" then
+			track(remote.OnClientEvent:Connect(function(kind, a, b, c, d, e, f, g)
+				if kind == "Cash" and a == "bite" then
+					say("Bite cash +" .. tostring(b))
+				elseif kind == "Feed" and type(a) == "string" then
+					lastFeed = a
+				elseif kind == "Turned" and typeof(a) == "Instance" then
+					local p = Players:GetPlayerFromCharacter(a)
+					alert((p and p.Name or a.Name) .. " turned into a zombie")
+				elseif kind == "Final" and a == "start" then
+					alert("Final duel started")
+				elseif kind == "Final" and a == "place" then
+					say(string.format("Final: place %s, cash +%s%s%s%s", tostring(b), tostring(c or 0),
+						(type(e) == "string" and e ~= "") and (" - " .. e) or "",
+						f ~= nil and (" [" .. tostring(f) .. "]") or "", g and " (won)" or ""))
+				end
+			end))
+		end
+	end
+
+	------------------------------------------------------------ manual actions
+	local function useProduct(key)
+		if not R.Products then say("RoundProductRemote not resolved", true) return end
+		if not inRound() then say("Not in a round (Phase must be Round and you need a Role)", true) return end
+		local before = LP:GetAttribute("RP_" .. key) or 0
+		if before <= 0 then say("No " .. key .. " in stock", true) return end
+		R.Products:FireServer("Use", key)
+		task.wait(0.6)
+		local after = LP:GetAttribute("RP_" .. key) or 0
+		if after < before then
+			say(string.format("Used %s (stock %d -> %d)", key, before, after), true)
+		else
+			say("Use " .. key .. " sent, stock unchanged (" .. tostring(after) .. "), server may have rejected it", true)
+		end
+	end
+	local function toggleSetting(name, newValueFn)
+		if not R.Settings then say("SettingsRemote not resolved", true) return end
+		local v = newValueFn(LP:GetAttribute(name))
+		R.Settings:FireServer(name, v)
+		task.wait(0.6)
+		say(string.format("%s requested %s, attribute now %s", name, tostring(v), tostring(LP:GetAttribute(name))), true)
+	end
+	local function toggleVolume(name)
+		local cur = LP:GetAttribute(name) or CFG.MusicDefault
+		if type(cur) == "number" and cur > 0 then lastVolume[name] = cur end
+		toggleSetting(name, function(c)
+			c = c or CFG.MusicDefault
+			return (type(c) == "number" and c > 0) and 0 or lastVolume[name]
+		end)
+	end
+	local function toggleAfk()
+		if not R.AFK then say("AFKRemote not resolved", true) return end
+		if not inLobby() then say("AFK is only available in the lobby", true) return end
+		local want = LP:GetAttribute("AFK") ~= true
+		R.AFK:FireServer(want)
+		task.wait(0.6)
+		say(string.format("AFK requested %s, attribute now %s", tostring(want), tostring(LP:GetAttribute("AFK"))), true)
+	end
+	local function quitTraining()
+		if not R.Training then say("TrainingEvent not resolved", true) return end
+		if LP:GetAttribute("Training") ~= true then say("Not in training", true) return end
+		R.Training:FireServer("Quit")
+		task.wait(1)
+		say("Quit sent, Training attribute now " .. tostring(LP:GetAttribute("Training")), true)
+	end
+	local function cycleEquip(remoteKey, ownedAttr, equippedAttr, label)
+		local remote = R[remoteKey]
+		if not remote then say(label .. " remote not resolved", true) return end
+		local owned = csvList(ownedAttr, "Default")
+		if #owned < 2 then say("Only " .. #owned .. " owned " .. label .. ", nothing to cycle", true) return end
+		local cur = LP:GetAttribute(equippedAttr) or "Default"
+		local nextId = owned[(table.find(owned, cur) or 0) % #owned + 1]
+		remote:FireServer("Equip", nextId)
+		task.wait(0.8)
+		local now = LP:GetAttribute(equippedAttr) or "Default"
+		say(now == nextId and (label .. " equipped: " .. nextId) or (label .. " equip " .. nextId .. " sent, equipped is still " .. tostring(now)), true)
+	end
+	local function claimGroupSkins()
+		if not R.Skins then say("SkinsRemote not resolved", true) return end
+		if not SkinsCfg then say("SkinsConfig not loaded yet", true) return end
+		local todo = {}
+		for _, s in ipairs(SkinsCfg.Skins) do
+			if s.group and not table.find(csvList("OwnedSkins", "Default"), s.id) then todo[#todo + 1] = s end
+		end
+		if #todo == 0 then say("No unowned group skins", true) return end
+		for _, s in ipairs(todo) do
+			if not alive then return end
+			R.Skins:FireServer("GroupSkin", s.id)
+			local t0 = os.clock()
+			while alive and os.clock() - t0 < CFG.GroupSkinWait and not table.find(csvList("OwnedSkins", "Default"), s.id) do task.wait(0.2) end
+			if table.find(csvList("OwnedSkins", "Default"), s.id) then
+				say("Group skin owned: " .. tostring(s.name or s.id), true)
+			else
+				say(string.format("GroupSkin %s sent, not owned yet. If the game opened a join prompt for group %s, join and press again",
+					tostring(s.id), tostring(SkinsCfg.GroupId)), true)
+			end
+		end
+	end
+	local function findCrates()
+		local list = {}
+		for _, m in ipairs(workspace:GetChildren()) do
+			if m.Name == "SkinCrate" and m:IsA("Model") then
+				local node = m:FindFirstChild("Mesh_0_Node")
+				local crate = node and node:FindFirstChild("Crate")
+				local prompt = crate and crate:FindFirstChild("OpenPrompt")
+				if crate and crate:IsA("BasePart") and prompt and prompt:IsA("ProximityPrompt") then
+					list[#list + 1] = {model = m, part = crate, prompt = prompt, price = m:GetAttribute("Price"),
+						kind = m:GetAttribute("CrateType") == "KillFx" and "KillFx" or "Skin"}
+				end
+			end
+		end
+		return list
+	end
+	local function printOdds()
+		if not SkinsCfg then say("SkinsConfig not loaded yet", true) return end
+		local sets = {
+			{"Skin crate", SkinsCfg.Skins, "OwnedSkins", "Skin"},
+			{"KillFx crate", KillFxCfg and KillFxCfg.Effects, "OwnedKillFx", "KillFx"},
+		}
+		local crates = findCrates()
+		local summary = {}
+		for _, s in ipairs(sets) do
+			local label, list, attr, kind = s[1], s[2], s[3], s[4]
+			if type(list) == "table" then
+				local ownedSet = {}
+				for _, id in ipairs(csvList(attr, "")) do ownedSet[id] = true end
+				local byR, total, poolN, ownedN = {}, 0, 0, 0
+				for _, v in pairs(list) do
+					local r = SkinsCfg.Rarities[v.rarity]
+					if not (v.default or v.timed or not r or r.notInCrates) then
+						local g = byR[v.rarity] or {n = 0, owned = 0}
+						byR[v.rarity] = g
+						g.n += 1
+						poolN += 1
+						if ownedSet[v.id] then g.owned += 1 ownedN += 1 end
+					end
+				end
+				for rar in pairs(byR) do total += SkinsCfg.Rarities[rar].weight end
+				local names = {}
+				for rar in pairs(byR) do names[#names + 1] = rar end
+				table.sort(names, function(a, b) return SkinsCfg.Rarities[a].order < SkinsCfg.Rarities[b].order end)
+				print(string.format("[VX] %s: %d items, you own %d", label, poolN, ownedN))
+				local pNew = 0
+				for _, rar in ipairs(names) do
+					local g = byR[rar]
+					local rarChance = total > 0 and SkinsCfg.Rarities[rar].weight / total * 100 or 0
+					print(string.format("[VX]   %-10s %2d items  %6.2f%% rarity  %6.2f%% each  owned %d/%d",
+						rar, g.n, rarChance, g.n > 0 and rarChance / g.n or 0, g.owned, g.n))
+					if g.n > 0 then pNew += (g.n - g.owned) * (rarChance / g.n) / 100 end
+				end
+				print(string.format("[VX]   chance that one crate gives an item you do not own: %.2f%%", pNew * 100))
+				local price
+				for _, c in ipairs(crates) do
+					if c.kind == kind and type(c.price) == "number" then price = c.price break end
+				end
+				if pNew > 0 and price then
+					print(string.format("[VX]   crate price %d -> about %.0f cash per new item (ignores duplicate refunds)", price, price / pNew))
+				end
+				summary[#summary + 1] = string.format("%s missing %d/%d (P(new) %.1f%%)", label, poolN - ownedN, poolN, pNew * 100)
+			else
+				summary[#summary + 1] = label .. " config unavailable"
+			end
+		end
+		say("Odds printed to F9. " .. table.concat(summary, ", "), true)
+	end
+	local function printWheel()
+		if not (WheelCfg and type(WheelCfg.Segments) == "table") then say("WheelConfig not loaded yet", true) return end
+		print("[VX] Wheel: " .. #WheelCfg.Segments .. " segments, MinPlayers " .. tostring(WheelCfg.MinPlayers) .. ", SpinTime " .. tostring(WheelCfg.SpinTime))
+		local totalChance, cashEv = 0, 0
+		for i, s in ipairs(WheelCfg.Segments) do
+			local ch = tonumber(s.chance) or 0
+			totalChance += ch
+			if s.kind == "Cash" and type(s.amount) == "number" then cashEv += s.amount * ch / 100 end
+			print(string.format("[VX]   %2d  %-24s %s%%  %s", i, tostring(s.title), tostring(s.chance), tostring(s.kind or "")))
+		end
+		print(string.format("[VX] chances sum to %s%%; expected cash per spin from Cash segments only: %.1f", tostring(totalChance), cashEv))
+		say("Wheel segments printed to F9", true)
+	end
+	local function printLeaderboards()
+		local lbs = workspace:FindFirstChild("Leaderboards")
+		if not lbs then say("workspace.Leaderboards not found", true) return end
+		local boards, mine = 0, {}
+		for _, m in ipairs(lbs:GetChildren()) do
+			if m:IsA("Model") then
+				local raw = m:GetAttribute("Rows")
+				local ok, rows = pcall(HttpService.JSONDecode, HttpService, type(raw) == "string" and raw or "[]")
+				if ok and type(rows) == "table" then
+					boards += 1
+					local prefix = tostring(m:GetAttribute("Prefix") or "")
+					print(string.format("[VX] Leaderboard %s: %d rows, footer %s", tostring(m:GetAttribute("Title")), #rows, tostring(m:GetAttribute("Footer"))))
+					for i, r in ipairs(rows) do
+						if type(r) == "table" then
+							local me = r.userId == LP.UserId
+							if i <= CFG.BoardRows or me then
+								print(string.format("[VX]   #%-2d %-20s %s%s%s", i, tostring(r.name), prefix, tostring(r.value), me and "   <- you" or ""))
+							end
+							if me then mine[#mine + 1] = tostring(m:GetAttribute("Title")) .. " #" .. i end
+						end
+					end
+				end
+			end
+		end
+		if boards == 0 then say("No leaderboard with readable Rows yet", true) return end
+		say(string.format("%d leaderboards printed to F9. You: %s", boards, #mine > 0 and table.concat(mine, ", ") or "not in the listed rows"), true)
+	end
+	local function openCrate()
+		if not fireproximityprompt then say("Executor lacks fireproximityprompt", true) return end
+		local hrp = getRoot()
+		if not hrp then say("Character not found", true) return end
+		local crates = findCrates()
+		if #crates == 0 then say("No SkinCrate with an OpenPrompt in workspace", true) return end
+		table.sort(crates, function(a, b) return (a.part.Position - hrp.Position).Magnitude < (b.part.Position - hrp.Position).Magnitude end)
+		local c = crates[1]
+		local dist = (c.part.Position - hrp.Position).Magnitude
+		local cash = cashValue()
+		if type(c.price) == "number" and cash and cash < c.price and LP:GetAttribute("InfiniteCash") ~= true then
+			say(string.format("Not enough cash for the %s crate (need %d, have %d)", c.kind, c.price, cash), true)
+			return
+		end
+		crateResult = nil
+		fireproximityprompt(c.prompt)
+		local t0 = os.clock()
+		while alive and not crateResult and os.clock() - t0 < CFG.PromptWait do task.wait(0.1) end
+		if crateResult == "Opened" then
+			say(string.format("%s crate opened (%dst away), see the Won line", c.kind, math.floor(dist)), true)
+		elseif crateResult == "NotEnough" then
+			say("Server says not enough cash for the " .. c.kind .. " crate", true)
+		else
+			say(string.format("Prompt fired on the %s crate (%dst away) but no result, the server may need you closer", c.kind, math.floor(dist)), true)
+		end
+	end
+	local function claimGroupChest()
+		if not fireproximityprompt then say("Executor lacks fireproximityprompt", true) return end
+		local hrp = getRoot()
+		if not hrp then say("Character not found", true) return end
+		if LP:GetAttribute("GroupChestClaimed") == true then say("GroupChestClaimed is already true", true) return end
+		local best, bestD
+		for _, m in ipairs(CollectionService:GetTagged("GroupChest")) do
+			local p = m:FindFirstChild("ClaimPrompt")
+			if p and p:IsA("ProximityPrompt") and p.Enabled then
+				local ok, pivot = pcall(function() return m:GetPivot() end)
+				if ok then
+					local d = (pivot.Position - hrp.Position).Magnitude
+					if not bestD or d < bestD then best, bestD = p, d end
+				end
+			end
+		end
+		if not best then say("No enabled GroupChest ClaimPrompt (already claimed?)", true) return end
+		groupResult = nil
+		fireproximityprompt(best)
+		local t0 = os.clock()
+		while alive and not groupResult and LP:GetAttribute("GroupChestClaimed") ~= true and os.clock() - t0 < CFG.PromptWait do task.wait(0.1) end
+		if groupResult or LP:GetAttribute("GroupChestClaimed") == true then
+			say("Group chest claimed" .. ((groupResult or 0) > 0 and (" +$" .. groupResult) or ""), true)
+		else
+			say(string.format("Group chest prompt fired (%dst away), no claim (not in the group, or too far)", math.floor(bestD)), true)
+		end
+	end
+	local function voteNext()
+		if not inLobby() then say("Voting is lobby-only", true) return end
+		local hrp = freeRoot()
+		if not hrp then say("Character not found", true) return end
+		local opts = voteOptions()
+		if #opts == 0 then say("No vote pads found in workspace.MapVote", true) return end
+		voteCursor = voteCursor % #opts + 1
+		local o = opts[voteCursor]
+		hrp.CFrame = o.pad.CFrame * CFrame.new(0, o.pad.Size.Y / 2 + 3, 0)
+		task.wait(1.2)
+		local mine = LP:GetAttribute("MapVote")
+		local desc = tostring(o.map) .. (o.mode and ("/" .. modeName(o.mode)) or "")
+		if mine ~= nil and mine == o.index then
+			say(string.format("Voted option %s (%s), MapVote attribute confirms", tostring(o.index), desc), true)
+		else
+			say(string.format("Stood on option %s (%s) but MapVote is %s, not counted (yet)", tostring(o.index), desc, tostring(mine)), true)
+		end
+	end
+	local function claimObby()
+		local now = workspace:GetServerTimeNow()
+		local before = LP:GetAttribute("ObbyRewardReadyAt")
+		if type(before) == "number" and before > now then
+			say(string.format("Obby reward ready in %ds", math.ceil(before - now)), true)
+			return false
+		end
+		local model = workspace:FindFirstChild(CFG.ObbyButton[1])
+		local btn = model and model:FindFirstChild(CFG.ObbyButton[2])
+		local hrp = getRoot()
+		if not (btn and btn:IsA("BasePart") and hrp) then say("Obby button or character not found", true) return false end
+		if not firetouchinterest then say("Executor lacks firetouchinterest", true) return false end
+		local reward = model:GetAttribute("Reward") or CFG.ObbyRewardDefault
+		firetouchinterest(hrp, btn, 0)
+		task.wait(0.1)
+		firetouchinterest(hrp, btn, 1)
+		task.wait(1)
+		local after = LP:GetAttribute("ObbyRewardReadyAt")
+		if type(after) == "number" and type(before) == "number" then
+			if after > before then
+				say(string.format("Obby claimed (reward %s), next in %ds", tostring(reward), math.ceil(after - workspace:GetServerTimeNow())), true)
+				return true
+			end
+			say("Obby touch sent but ObbyRewardReadyAt did not change (server likely rejected it)", true)
+			return false
+		end
+		say("Obby touch sent, ObbyRewardReadyAt missing so I cannot verify it", true)
+		return false
+	end
+
+	------------------------------------------------------------ auto claims
+	local function tryClaim(key, due, send)
+		if not due then attempts[key], gaveUp[key] = nil, nil return false end
+		if (attempts[key] or 0) >= CFG.MaxAttempts then
+			if not gaveUp[key] then
+				gaveUp[key] = true
+				say(key .. ": still claimable after " .. CFG.MaxAttempts .. " sends, pausing it (toggle to retry)")
+			end
+			return false
+		end
+		if sentAt[key] and os.clock() - sentAt[key] < CFG.ResendGuard then return false end
+		sentAt[key] = os.clock()
+		attempts[key] = (attempts[key] or 0) + 1
+		send()
+		return true
+	end
+	local function claimPass()
+		if toggles.AutoDaily and R.Daily then
+			tryClaim("daily", LP:GetAttribute("Daily_Ready") == true, function()
+				R.Daily:FireServer("Claim")
+				say("Daily claim sent (day " .. tostring(LP:GetAttribute("Daily_Day")) .. ")")
+			end)
+		end
+		if toggles.AutoPlaytime and R.Quests and RQC then
+			local joined = LP:GetAttribute("JoinTime")
+			if type(joined) == "number" then
+				local elapsed = workspace:GetServerTimeNow() - joined
+				for i, v in ipairs(RQC.Playtime) do
+					if not alive then return end
+					if type(v) == "table" and type(v.minutes) == "number" then
+						local due = not playtimeClaimed(i) and elapsed >= v.minutes * 60
+						if tryClaim("pt" .. i, due, function()
+							R.Quests:FireServer("ClaimPlaytime", i)
+							say("Playtime reward " .. i .. " claim sent")
+						end) then task.wait(0.4) end
+					end
+				end
+			end
+		end
+		if toggles.AutoQuests and R.Quests and RQC then
+			for _, q in ipairs(RQC.Quests) do
+				if not alive then return end
+				if type(q) == "table" and q.id ~= nil and type(q.goal) == "number" then
+					local due = (LP:GetAttribute("Q_" .. q.id) or 0) >= q.goal and not LP:GetAttribute("QC_" .. q.id)
+					if tryClaim("q" .. q.id, due, function()
+						R.Quests:FireServer("ClaimQuest", q.id)
+						say("Quest " .. q.id .. " claim sent")
+					end) then task.wait(0.4) end
+				end
+			end
+		end
+		if toggles.AutoObby then
+			local ready = LP:GetAttribute("ObbyRewardReadyAt")
+			if type(ready) == "number" then tryClaim("obby", ready <= workspace:GetServerTimeNow(), claimObby) end
+		end
+		if toggles.AutoWheel and R.Wheel and not wheelBusy then
+			local spins = wheelSpinsNow()
+			if lastSpins and spins < lastSpins then attempts.wheel, gaveUp.wheel = nil, nil end
+			lastSpins = spins
+			tryClaim("wheel", spins > 0 and inLobby(), function()
+				wheelBusy = true
+				R.Wheel:FireServer("Spin")
+				say("Wheel spin sent (spins before: " .. spins .. ")")
+				task.delay(wheelTimeout(), function() wheelBusy = false end)
+			end)
+		end
+	end
+
+	------------------------------------------------------------ the tab
+	local BB = CreateTab("🧟  Bite or Boom")
+
+	BB:Section("Live")
+	local hudItem = BB:_item(0)
+	hudItem.AutomaticSize = Enum.AutomaticSize.Y
+	hudLabel = new("TextLabel", {
+		BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+		Font = Enum.Font.Code, TextSize = 12, TextColor3 = Theme.Text, TextXAlignment = Enum.TextXAlignment.Left,
+		TextYAlignment = Enum.TextYAlignment.Top, TextWrapped = true, Text = "Loading...", Parent = hudItem,
+	}, {new("UIPadding", {PaddingTop = UDim.new(0, 10), PaddingBottom = UDim.new(0, 10), PaddingLeft = UDim.new(0, 14), PaddingRight = UDim.new(0, 14)})})
+
+	local function safe(fn)
+		return function()
+			local ok, e = pcall(fn)
+			if not ok then say("Error: " .. tostring(e), true) end
+		end
+	end
+	local function autoToggle(label, key)
+		BB:Toggle({Name = label, Flag = "BB_" .. key, Callback = function(v) toggles[key] = v resetClaims() end})
+	end
+
+	BB:Section("Auto (uses the game's remotes)")
+	autoToggle("Auto Daily Reward (remote)", "AutoDaily")
+	autoToggle("Auto Playtime Rewards (remote)", "AutoPlaytime")
+	autoToggle("Auto Quest Rewards (remote)", "AutoQuests")
+	autoToggle("Auto Wheel Spin (remote, lobby)", "AutoWheel")
+	autoToggle("Auto Revive (uses a saved credit)", "AutoRevive")
+	autoToggle("Auto Obby Reward (unverified)", "AutoObby")
+	autoToggle("Alerts (role / events / own fuse)", "Alerts")
+
+	BB:Section("ESP")
+	BB:Toggle({Name = "ESP (role / hp / fuse / bites / dist)", Flag = "BB_ESP", Callback = function(v)
+		espOn = v
+		if not v then for plr in pairs(esp) do clearEsp(plr) end end
+	end})
+	BB:Choice({Name = "ESP Filter", Options = FILTERS, Default = "All", Flag = "BB_ESPFilter",
+		Callback = function(v) espFilter = table.find(FILTERS, v) or 1 end})
+
+	BB:Section("Actions")
+	BB:Button("Toggle AFK flag (lobby only)", safe(toggleAfk))
+	BB:Button("Quit training", safe(quitTraining))
+	BB:Button("Equip next owned skin", safe(function() cycleEquip("Skins", "OwnedSkins", "EquippedSkin", "skin") end))
+	BB:Button("Equip next owned kill effect", safe(function() cycleEquip("KillFx", "OwnedKillFx", "EquippedKillFx", "kill effect") end))
+	BB:Button("Claim group skin(s) (unverified)", safe(claimGroupSkins))
+	BB:Button("Open nearest skin crate (spends cash)", safe(openCrate))
+	BB:Button("Claim group chest (unverified)", safe(claimGroupChest))
+	BB:Button("Vote next map option (lobby, unverified)", safe(voteNext))
+	BB:Button("Claim Obby reward now (unverified)", safe(claimObby))
+
+	BB:Section("Info (prints to F9)")
+	BB:Button("Print crate odds + what you miss", safe(printOdds))
+	BB:Button("Print wheel segments + chances", safe(printWheel))
+	BB:Button("Print leaderboards", safe(printLeaderboards))
+
+	BB:Section("Game settings")
+	BB:Button("Toggle hitbox display", safe(function() toggleSetting("Set_Hitbox", function(cur) return cur ~= true end) end))
+	BB:Button("Toggle night mode", safe(function() toggleSetting("Set_Night", function(cur) return cur ~= true end) end))
+	BB:Button("Toggle screen shake", safe(function() toggleSetting("Set_Shake", function(cur) return cur == false end) end))
+	BB:Button("Mute / restore music", safe(function() toggleVolume("Set_Music") end))
+	BB:Button("Mute / restore SFX", safe(function() toggleVolume("Set_SFX") end))
+
+	BB:Section("Round products (in a round only)")
+	for _, key in ipairs(CFG.ProductKeys) do
+		BB:Button("Use " .. key, safe(function() useProduct(key) end))
+	end
+
+	------------------------------------------------------------ start
+	for key, name in pairs(CFG.Remotes) do task.spawn(loadRemote, key, name) end
+	task.spawn(loadConfigs)
+	task.spawn(function()
+		while alive do
+			local ok, err = pcall(claimPass)
+			if not ok then warn("[VX] claim loop: " .. tostring(err)) end
+			task.wait(CFG.LoopSeconds)
+		end
+	end)
+	task.spawn(function()
+		while alive do
+			pcall(updateHud)
+			task.wait(0.5)
+		end
+	end)
+	task.spawn(function()
+		while alive do
+			if espOn then pcall(updateEsp) end
+			task.wait(0.2)
+		end
+	end)
+	task.spawn(function()
+		local ri = RS:WaitForChild("RoundInfo", 15)
+		local ph = ri and ri:WaitForChild("Phase", 15)
+		if ph and alive then track(ph.Changed:Connect(function(v) alert("Phase: " .. tostring(v)) end)) end
+	end)
+end, function(e)
+	warn("[VitalX] Bite or Boom tab failed: " .. tostring(e))
+end)
+
 local Settings = CreateTab("⚙  Settings")
 
 local autoRejoin = false
