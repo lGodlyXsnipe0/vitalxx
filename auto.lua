@@ -5,7 +5,15 @@ local Players = game:GetService("Players")
 local HttpService = game:GetService("HttpService")
 local TeleportService = game:GetService("TeleportService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+if not game:IsLoaded() then
+	game.Loaded:Wait()
+end
+
 local LocalPlayer = Players.LocalPlayer
+if not LocalPlayer then
+	LocalPlayer = Players.PlayerAdded:Wait()
+end
 
 local GAME_ID = 10779289518
 if game.GameId ~= GAME_ID then
