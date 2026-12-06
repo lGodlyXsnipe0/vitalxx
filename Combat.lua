@@ -164,8 +164,7 @@ Combat:Slider({
 })
 onUnload(stopAura)
 
--- Shared helper for the two remote-based auras below (Tag Remote and Push Aura).
--- Builds args from a token list (char, player, root, name, id, dir) and fires a remote at targets in range.
+-- Shared helpers for the two remote-based auras below (Tag Remote and Push Aura).
 local function resolveRemoteByName(cache, name)
 	if name == "" then return nil end
 	if cache.part and cache.part.Parent and cache.part.Name == name then return cache.part end
@@ -205,10 +204,13 @@ end
 
 Combat:Section("Tag Remote Aura")
 
-local trRemoteName, trArgSpec = "ZombieTag", "" -- remote name is a guess; args unknown until the logger shows them
+-- ZombieTag:FireServer(Player) was seen in the logger when tagging by hand; range/cooldown/snap timing are uncalibrated
+local trRemoteName, trArgSpec = "ZombieTag", "player"
 local trCache = {}
 local trOn = false
-local trRange, trCooldown, trFace = 10, 1, true
+local trRange, trCooldown, trFace = 10, 0.5, true
+local trSnap, trSnapRange = false, 30
+local trBusy = false
 local trLastHit = setmetatable({}, {__mode = "k"})
 local trConn
 local trLastWarn = 0
@@ -233,6 +235,28 @@ local function fireTagRemote(plr, char, theirRoot, myRoot)
 	return true
 end
 
+-- Short teleport next to the target, fire, then go back to where you were
+local function snapTag(plr, char, theirRoot, myRoot)
+	trBusy = true
+	local origin = myRoot.CFrame
+	pcall(function()
+		local away = (myRoot.Position - theirRoot.Position) * Vector3.new(1, 0, 1)
+		away = away.Magnitude > 0.1 and away.Unit or Vector3.new(0, 0, 1)
+		local spot = theirRoot.Position + away * 2.5
+		myRoot.CFrame = CFrame.lookAt(spot, Vector3.new(theirRoot.Position.X, spot.Y, theirRoot.Position.Z))
+		myRoot.AssemblyLinearVelocity = Vector3.zero
+		task.wait(0.1)
+		if not (isAlive() and trOn and theirRoot.Parent and myRoot.Parent) then return end
+		if fireTagRemote(plr, char, theirRoot, myRoot) then trLastHit[plr] = os.clock() end
+		task.wait(0.1)
+	end)
+	if myRoot.Parent then
+		myRoot.CFrame = origin
+		myRoot.AssemblyLinearVelocity = Vector3.zero
+	end
+	trBusy = false
+end
+
 local function stopTagAura()
 	if trConn then trConn:Disconnect() trConn = nil end
 end
@@ -240,6 +264,7 @@ end
 local function startTagAura()
 	stopTagAura()
 	trConn = track(RunService.Heartbeat:Connect(function()
+		if trBusy then return end
 		local myRoot, myHum = getRoot(), getHumanoid()
 		if not (myRoot and myHum and myHum.Health > 0) or myRoot.Anchored then return end
 		if not resolveRemoteByName(trCache, trRemoteName) then
@@ -256,14 +281,20 @@ local function startTagAura()
 				local char, _, theirRoot = aliveParts(plr)
 				if theirRoot then
 					local delta = theirRoot.Position - myRoot.Position
-					if delta.Magnitude <= trRange then
-						if trFace then
-							local flat = delta * Vector3.new(1, 0, 1)
-							if flat.Magnitude > 0.1 then
-								myRoot.CFrame = CFrame.lookAt(myRoot.Position, myRoot.Position + flat)
+					local dist = delta.Magnitude
+					if dist <= math.max(trRange, trSnap and trSnapRange or 0) then
+						if dist <= trRange then
+							if trFace then
+								local flat = delta * Vector3.new(1, 0, 1)
+								if flat.Magnitude > 0.1 then
+									myRoot.CFrame = CFrame.lookAt(myRoot.Position, myRoot.Position + flat)
+								end
 							end
+							if fireTagRemote(plr, char, theirRoot, myRoot) then trLastHit[plr] = now end
+						elseif trSnap then
+							task.spawn(snapTag, plr, char, theirRoot, myRoot)
+							break
 						end
-						if fireTagRemote(plr, char, theirRoot, myRoot) then trLastHit[plr] = now end
 					end
 				end
 			end
@@ -280,10 +311,15 @@ Combat:Slider({
 	Callback = function(v) trRange = v end,
 })
 Combat:Slider({
-	Name = "Tag Cooldown", Min = 0.2, Max = 5, Increment = 0.1, Default = 1, Suffix = "s", Flag = "TR_Cooldown",
+	Name = "Tag Cooldown", Min = 0.2, Max = 5, Increment = 0.1, Default = 0.5, Suffix = "s", Flag = "TR_Cooldown",
 	Callback = function(v) trCooldown = v end,
 })
 Combat:Toggle({Name = "Face Target Before Tag", Flag = "TR_Face", Default = true, Callback = function(v) trFace = v end})
+Combat:Toggle({Name = "Snap To Target (teleport next to them)", Flag = "TR_Snap", Callback = function(v) trSnap = v end})
+Combat:Slider({
+	Name = "Tag Snap Range", Min = 10, Max = 80, Increment = 1, Default = 30, Suffix = "studs", Flag = "TR_SnapRange",
+	Callback = function(v) trSnapRange = v end,
+})
 Combat:Input({
 	Name = "Tag Remote Name", Placeholder = "from the logger", Default = "ZombieTag", Flag = "TR_Remote",
 	Callback = function(t)
@@ -292,7 +328,7 @@ Combat:Input({
 	end,
 })
 Combat:Input({
-	Name = "Tag Remote Args", Placeholder = "e.g. char,root", Flag = "TR_Args",
+	Name = "Tag Remote Args", Placeholder = "e.g. player", Default = "player", Flag = "TR_Args",
 	Callback = function(t) trArgSpec = t end,
 })
 onUnload(function() trOn = false stopTagAura() end)
