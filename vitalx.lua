@@ -60,8 +60,6 @@ local Theme = {
 	Stroke = Color3.fromRGB(38, 38, 52),
 }
 
--- Everything that uses the accent color registers a refresh function here,
--- so changing the theme color updates the whole menu instantly.
 local accentHooks = {}
 local function onAccent(fn) table.insert(accentHooks, fn) end
 local function setAccent(color)
@@ -89,7 +87,6 @@ local ScreenGui = new("ScreenGui", {
 	ZIndexBehavior = Enum.ZIndexBehavior.Sibling, Parent = guiParent,
 })
 
--- Things to put back when the script is destroyed (lighting, camera, ...)
 local unloadHooks = {}
 local function onUnload(fn) table.insert(unloadHooks, fn) end
 
@@ -116,7 +113,6 @@ local notifyOrder = 0
 local function Notify(text, duration)
 	duration = duration or 4
 	notifyOrder += 1
-	-- holder keeps the list layout steady while the card slides in from the right
 	local holder = new("Frame", {
 		BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
 		LayoutOrder = notifyOrder, Parent = NotifyHolder,
@@ -140,7 +136,6 @@ local function Notify(text, duration)
 			Text = text, LayoutOrder = 2,
 		}),
 	})
-	-- accent strip on the left and a bar that shrinks until the toast goes away
 	new("Frame", {
 		Size = UDim2.new(0, 3, 1, 0), BackgroundColor3 = Theme.Accent, BorderSizePixel = 0, Parent = card,
 	})
@@ -205,7 +200,6 @@ local Main = new("Frame", {
 }, {corner(12)})
 local MainScale = new("UIScale", {Parent = Main})
 local MainStroke = new("UIStroke", {Color = Theme.Accent, Thickness = 1.5, Transparency = 0.2, Parent = Main})
--- the border fades from the accent color into the normal stroke color
 local strokeGradient = new("UIGradient", {Rotation = 35, Parent = MainStroke})
 local function paintStroke()
 	strokeGradient.Color = ColorSequence.new({
@@ -221,12 +215,11 @@ onAccent(paintStroke)
 local TopBar = new("Frame", {
 	Size = UDim2.new(1, 0, 0, 50), BackgroundTransparency = 1, Active = true, Parent = Main,
 })
-new("Frame", { -- divider under the top bar
+new("Frame", {
 	AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, 0, 1, 0), Size = UDim2.new(1, 0, 0, 1),
 	BackgroundColor3 = Theme.Stroke, BorderSizePixel = 0, Parent = TopBar,
 })
 
--- logo badge
 local Logo = new("Frame", {
 	AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 14, 0.5, 0), Size = UDim2.new(0, 30, 0, 30),
 	BackgroundColor3 = Theme.Accent, Parent = TopBar,
@@ -251,7 +244,6 @@ local HintLabel = new("TextLabel", {
 	Text = TOGGLE_KEY.Name .. " to hide", Parent = TopBar,
 })
 
--- search box: filters the buttons on every tab (wired up after the tab system below)
 local SearchBox = new("TextBox", {
 	AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 236, 0.5, 0), Size = UDim2.new(0, 160, 0, 26),
 	BackgroundColor3 = Theme.Item, Text = "", PlaceholderText = "🔍  Search...", PlaceholderColor3 = Theme.SubText,
@@ -259,7 +251,6 @@ local SearchBox = new("TextBox", {
 	ClearTextOnFocus = false, ClipsDescendants = true, Parent = TopBar,
 }, {corner(13), new("UIStroke", {Color = Theme.Stroke}), new("UIPadding", {PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 10)})})
 
--- live FPS / ping pill (filled in by the Tools section further down)
 local StatsPill = new("TextLabel", {
 	AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -84, 0.5, 0), Size = UDim2.new(0, 140, 0, 26),
 	BackgroundColor3 = Theme.Item, Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = Theme.SubText,
@@ -282,15 +273,12 @@ topButton("–", -46, Theme.ItemHover).MouseButton1Click:Connect(function()
 	Notify("Hidden. Press " .. TOGGLE_KEY.Name .. " to open.", 3)
 end)
 
--- small pop-in when the menu is opened with the menu key
 local function showMenu()
 	Main.Visible = true
 	MainScale.Scale = 0.94
 	tween(MainScale, 0.18, {Scale = 1})
 end
 
--- Floating "V" button to open/close the menu (for phones/tablets; on by default there).
--- Drag it to move it, tap it to toggle. Shown/hidden from Settings > Menu.
 local MenuButton = new("TextButton", {
 	AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0, 60, 0.5, 0), Size = UDim2.new(0, 46, 0, 46),
 	BackgroundColor3 = Theme.Accent, Text = "V", Font = Enum.Font.GothamBlack, TextSize = 22,
@@ -305,7 +293,7 @@ do
 			input.Changed:Connect(function()
 				if input.UserInputState ~= Enum.UserInputState.End or not pressing then return end
 				pressing = false
-				if not moved then -- a tap, not a drag
+				if not moved then
 					if Main.Visible then Main.Visible = false else showMenu() end
 				end
 			end)
@@ -323,7 +311,7 @@ do
 	end))
 end
 
-do -- dragging
+do
 	local dragging, dragStart, startPos
 	TopBar.InputBegan:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
@@ -347,7 +335,6 @@ track(UserInputService.InputBegan:Connect(function(input, typing)
 	if Main.Visible then Main.Visible = false else showMenu() end
 end))
 
--- Left panel: tab list on top, your profile at the bottom
 local SidePanel = new("Frame", {
 	Position = UDim2.new(0, 10, 0, 60), Size = UDim2.new(0, 160, 1, -70), BackgroundColor3 = Theme.Side, Parent = Main,
 }, {corner(10), new("UIStroke", {Color = Theme.Stroke})})
@@ -360,7 +347,7 @@ local Sidebar = new("ScrollingFrame", {
 	new("UIPadding", {PaddingTop = UDim.new(0, 8), PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8)}),
 })
 
-do -- profile card
+do
 	local card = new("Frame", {
 		AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, 8, 1, -8), Size = UDim2.new(1, -16, 0, 44),
 		BackgroundColor3 = Theme.Item, Parent = SidePanel,
@@ -387,7 +374,6 @@ do -- profile card
 	})
 end
 
--- Right side: page title + the pages
 local ContentArea = new("Frame", {
 	Position = UDim2.new(0, 182, 0, 60), Size = UDim2.new(1, -192, 1, -70), BackgroundTransparency = 1, Parent = Main,
 })
@@ -399,7 +385,6 @@ local Content = new("Frame", {
 	Position = UDim2.new(0, 0, 0, 32), Size = UDim2.new(1, 0, 1, -32), BackgroundTransparency = 1, Parent = ContentArea,
 })
 
--- Flags / config
 local Flags = {}
 local configLoaded, configDirty = false, false
 local function markDirty() if configLoaded then configDirty = true end end
@@ -415,7 +400,6 @@ local function applyFlags(d)
 	end
 end
 
--- Tabs + elements
 local tabs = {}
 local Tab = {}
 Tab.__index = Tab
@@ -434,7 +418,6 @@ local function selectTab(tab)
 		tween(t.Indicator, 0.15, {Size = on and UDim2.new(0, 3, 0, 16) or UDim2.new(0, 3, 0, 0)})
 	end
 	if tab.Page.Visible then
-		-- slide the page in a little
 		tab.Page.Position = UDim2.new(0, 10, 0, 0)
 		tween(tab.Page, 0.18, {Position = UDim2.new(0, 0, 0, 0)})
 	end
@@ -473,7 +456,7 @@ end
 
 function Tab:_next() self.order += 1 return self.order end
 
-do -- Search: hides rows whose text doesn't match, on every tab. Tabs with no matches go dim.
+do
 	local function rowMatches(row, q)
 		for _, d in ipairs(row:GetDescendants()) do
 			if d:IsA("TextLabel") or d:IsA("TextButton") or d:IsA("TextBox") then
@@ -494,7 +477,7 @@ do -- Search: hides rows whose text doesn't match, on every tab. Tabs with no ma
 					if q == "" then
 						row.Visible = true
 					elseif row.Name == "VXSection" then
-						row.Visible = false -- section headers hide while searching
+						row.Visible = false
 					else
 						row.Visible = rowMatches(row, q)
 						if row.Visible then hits += 1 end
@@ -504,7 +487,6 @@ do -- Search: hides rows whose text doesn't match, on every tab. Tabs with no ma
 			t.TabButton.TextTransparency = (q ~= "" and hits == 0) and 0.6 or 0
 			if q ~= "" and hits > 0 and not firstHit then firstHit = t end
 		end
-		-- jump to a tab that has results if the current one has none
 		if firstHit and currentTab then
 			local any = false
 			for _, row in ipairs(currentTab.Page:GetChildren()) do
@@ -567,7 +549,7 @@ function Tab:Button(name, callback)
 		tween(f, 0.3, {BackgroundColor3 = Theme.Item})
 		task.spawn(callback)
 	end)
-	return f -- the row, so it can be removed later (waypoints)
+	return f
 end
 
 function Tab:Toggle(opts)
@@ -616,7 +598,6 @@ function Tab:Slider(opts)
 		Position = UDim2.new(0, 14, 0, 40), Size = UDim2.new(1, -28, 0, 6), BackgroundColor3 = Theme.Off, Parent = f,
 	}, {corner(3)})
 	local fill = new("Frame", {Size = UDim2.fromScale(0, 1), BackgroundColor3 = Theme.Accent, Parent = bar}, {corner(3)})
-	-- round handle at the end of the fill
 	new("Frame", {
 		AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(1, 0, 0.5, 0), Size = UDim2.new(0, 12, 0, 12),
 		BackgroundColor3 = Color3.new(1, 1, 1), Parent = fill,
@@ -691,7 +672,6 @@ function Tab:Input(opts)
 	return api
 end
 
--- Click the box, then press any key to bind it (Escape cancels)
 function Tab:Keybind(opts)
 	local f = self:_item()
 	itemLabel(f, opts.Name)
@@ -726,7 +706,7 @@ function Tab:Keybind(opts)
 	track(UserInputService.InputBegan:Connect(function(input)
 		if not listening or input.UserInputType ~= Enum.UserInputType.Keyboard then return end
 		listening = false
-		task.defer(function() bindingKey = false end) -- after the menu-key handler has seen this press
+		task.defer(function() bindingKey = false end)
 		if input.KeyCode == Enum.KeyCode.Escape then
 			box.Text = key.Name
 		else
@@ -738,7 +718,6 @@ function Tab:Keybind(opts)
 	return api
 end
 
--- Row of buttons where one is selected (e.g. Slot 1 / Slot 2 / Slot 3)
 function Tab:Choice(opts)
 	local f = self:_item()
 	itemLabel(f, opts.Name)
@@ -803,7 +782,6 @@ local function getRoot()
 end
 
 ---------------------------------------------------------------- Home / Main tabs
--- Home is created first, so it's the top tab and the one selected on open.
 local Home = CreateTab("🏠  Home")
 local MainTab = CreateTab("🎯  Main")
 
@@ -834,9 +812,7 @@ end))
 
 MainTab:Toggle({Name = "Infinite Jump", Flag = "InfJump", Callback = function(v) infJump = v end})
 
-do -- Noclip + Fly (inside do/end so their variables don't count toward Luau's 200-local limit)
--- Noclip: walk through walls. Turns off collision on your character every physics step
--- (Roblox turns it back on by itself, so it has to keep doing it).
+do
 local noclip = false
 local noclipConn
 local function setNoclip(v)
@@ -851,7 +827,6 @@ local function setNoclip(v)
 			end
 		end))
 	else
-		-- give the body its collision back so you don't fall through the floor
 		local char = LocalPlayer.Character
 		local root = getRoot()
 		if char then
@@ -866,12 +841,10 @@ end
 MainTab:Toggle({Name = "Noclip", Flag = "Noclip", Callback = setNoclip})
 onUnload(function() if noclip then setNoclip(false) end end)
 
--- Fly: W/A/S/D moves where your camera looks, Space = up, Left Ctrl = down
 local flying = false
 local flySpeed = 50
 local flyConn, flyVel, flyGyro
 
--- Phone/tablet: Up and Down buttons on the right while flying (joystick moves you like normal)
 local touchUp, touchDown = false, false
 local flyPad = new("Frame", {
 	AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -20, 0.5, 0), Size = UDim2.new(0, 60, 0, 130),
@@ -909,7 +882,6 @@ local function startFly()
 	flyConn = track(RunService.RenderStepped:Connect(function()
 		local root = getRoot()
 		if not root then return end
-		-- (re)make the movers if they're missing, e.g. after you respawn
 		if not (flyVel and flyVel.Parent == root) then
 			if flyVel then flyVel:Destroy() end
 			if flyGyro then flyGyro:Destroy() end
@@ -924,7 +896,6 @@ local function startFly()
 				+ cam.CFrame.RightVector * (key(Enum.KeyCode.D) - key(Enum.KeyCode.A))
 				+ Vector3.yAxis * (key(Enum.KeyCode.Space) - key(Enum.KeyCode.LeftControl))
 		end
-		-- phone/tablet: thumbstick direction + the UP/DOWN buttons
 		local hum = getHumanoid()
 		if dir.Magnitude == 0 and hum and hum.MoveDirection.Magnitude > 0 then dir = hum.MoveDirection end
 		dir += Vector3.yAxis * ((touchUp and 1 or 0) - (touchDown and 1 or 0))
@@ -953,7 +924,7 @@ track(UserInputService.InputBegan:Connect(function(input, typing)
 	if typing or bindingKey or input.KeyCode ~= flyKey then return end
 	flyToggle.Set(not flying)
 end))
-end -- Noclip + Fly
+end
 
 local autoJump = false
 local autoJumpRun = 0
@@ -961,7 +932,7 @@ MainTab:Toggle({Name = "Auto Jump", Flag = "AutoJump", Callback = function(v)
 	autoJump = v
 	autoJumpRun += 1
 	if not v then return end
-	local run = autoJumpRun -- so toggling on/off fast never leaves two loops running
+	local run = autoJumpRun
 	task.spawn(function()
 		while autoJump and alive and run == autoJumpRun do
 			local hum = getHumanoid()
@@ -992,7 +963,6 @@ MainTab:Slider({
 ---------------------------------------------------------------- Teleports
 local TP = CreateTab("🏝  Teleports")
 
--- Listed in this order. Get positions with PositionViewer.lua.
 local spots = {
 	{"Spawn", Vector3.new(2.1, 113.5, 2.3)},
 	{"Parkour Reward", Vector3.new(143.3, 137.3, 135.2)},
@@ -1004,7 +974,8 @@ local spots = {
 	{"Safe Spot", Vector3.new(-55.1, 274.4, 9.9)},
 }
 
-local tweenSpeed = 15 -- studs per second, fixed
+local tweenSpeed = 15 -- normal teleports, studs per second
+local slowTweenSpeed = 4 -- "slow" teleports, studs per second
 local currentTween
 
 local function tweenTo(pos)
@@ -1019,15 +990,25 @@ local function tweenTo(pos)
 	return currentTween
 end
 
+local function slowTweenTo(pos)
+	local root = getRoot()
+	if not root then return end
+	if currentTween then currentTween:Cancel() end
+	local dist = (root.Position - pos).Magnitude
+	root.Anchored = true
+	currentTween = TweenService:Create(root, TweenInfo.new(dist / slowTweenSpeed, Enum.EasingStyle.Linear), {CFrame = CFrame.new(pos)})
+	currentTween.Completed:Connect(function() root.Anchored = false end)
+	currentTween:Play()
+	return currentTween
+end
+
 ---------------------------------------------------------------- Home: Game Mode & Round Info
--- Reads the game's "Game mode: Infected!" text off the screen and shows it here.
 Home:Section("Game Mode")
 
-local currentMode = "Unknown" -- also shown in Tools > Live Info
--- round tracking, shared with Tools > Live Info
+local currentMode = "Unknown"
 local Round = {number = 0, started = nil, byMode = {}, history = {}}
 
-do -- Game Mode + Round Info (do/end keeps these variables out of the 200-local limit)
+do
 local modeItem = Home:_item()
 local modeLabel = new("TextLabel", {
 	BackgroundTransparency = 1, Position = UDim2.new(0, 14, 0, 0), Size = UDim2.new(1, -28, 1, 0),
@@ -1040,7 +1021,6 @@ end
 paintMode()
 onAccent(paintMode)
 
--- a panel whose height grows with its text
 local function infoPanel(tab)
 	local item = tab:_item(0)
 	item.AutomaticSize = Enum.AutomaticSize.Y
@@ -1051,7 +1031,7 @@ local function infoPanel(tab)
 	}, {new("UIPadding", {PaddingTop = UDim.new(0, 10), PaddingBottom = UDim.new(0, 10), PaddingLeft = UDim.new(0, 14), PaddingRight = UDim.new(0, 14)})})
 end
 
-local function esc(s) -- make text safe inside RichText
+local function esc(s)
 	return (tostring(s):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
 end
 local function fmtTime(sec)
@@ -1068,11 +1048,9 @@ local function fmtValue(v)
 	return tostring(v)
 end
 
--- Round stats (you, this session)
 Home:Section("Round Stats")
 local statsLabel = infoPanel(Home)
 
--- Everything inside ReplicatedStorage.RoundInfo, live
 Home:Section("Round Info (live)")
 local liveLabel = infoPanel(Home)
 liveLabel.Text = "Looking for ReplicatedStorage.RoundInfo..."
@@ -1082,7 +1060,6 @@ Home:Button("Reset Round Stats", function()
 	Notify("Round stats reset", 2)
 end)
 
--- Collects every value in RoundInfo: Value objects (any depth) and attributes, as {name, value}
 local roundInfo
 local function readRoundInfo()
 	local rows = {}
@@ -1098,7 +1075,6 @@ local function readRoundInfo()
 	if roundInfo:IsA("ValueBase") then table.insert(rows, {roundInfo.Name, roundInfo.Value}) end
 	for name, v in pairs(roundInfo:GetAttributes()) do table.insert(rows, {name, v}) end
 	for _, d in ipairs(roundInfo:GetDescendants()) do
-		-- name includes the folder path inside RoundInfo, e.g. "Players.Alive"
 		local path = d:GetFullName():sub(#roundInfo:GetFullName() + 2)
 		if d:IsA("ValueBase") then table.insert(rows, {path, d.Value}) end
 		for name, v in pairs(d:GetAttributes()) do table.insert(rows, {path .. "@" .. name, v}) end
@@ -1107,7 +1083,6 @@ local function readRoundInfo()
 	return rows
 end
 
--- A RoundInfo value that names the mode (e.g. "Mode" / "GameMode" = "Infected") beats reading the screen
 local function modeFromRoundInfo(rows)
 	for _, r in ipairs(rows) do
 		local name = r[1]:lower()
@@ -1123,7 +1098,6 @@ task.spawn(function()
 	if not roundInfo then liveLabel.Text = "ReplicatedStorage.RoundInfo wasn't found in this game." end
 end)
 
--- refresh both panels twice a second
 task.spawn(function()
 	while alive do
 		local hex = Theme.Accent:ToHex()
@@ -1134,7 +1108,6 @@ task.spawn(function()
 			local byName = {}
 			for _, r in ipairs(rows) do byName[r[1]] = r[2] end
 
-			-- the game's RoundInfo values, in a sensible order with friendly names
 			local KNOWN = {
 				{"Mode", "Mode"}, {"MapName", "Map"}, {"Phase", "Phase"}, {"Status", "Status"},
 				{"TimeLeft", "Time Left", "time"}, {"Countdown", "Countdown"}, {"Remaining", "Players Left"},
@@ -1152,7 +1125,6 @@ task.spawn(function()
 					table.insert(lines, key(string.format("%-13s", k[2])) .. esc(text))
 				end
 			end
-			-- anything new the game adds later still shows up
 			for _, r in ipairs(rows) do
 				if not shownNames[r[1]] then
 					table.insert(lines, key(string.format("%-13s", esc(r[1]))) .. esc(fmtValue(r[2])))
@@ -1189,7 +1161,6 @@ task.spawn(function()
 	end
 end)
 
--- visible = it and every parent is Visible, inside an enabled ScreenGui (not the Vital X menu)
 local function labelShown(obj)
 	local cur = obj
 	while cur and cur ~= PlayerGui do
@@ -1200,7 +1171,6 @@ local function labelShown(obj)
 	return cur == PlayerGui and obj.TextTransparency < 1
 end
 
--- returns the mode text, and whether that banner is on screen right now
 local function readMode()
 	local fallback
 	for _, obj in ipairs(PlayerGui:GetDescendants()) do
@@ -1209,10 +1179,9 @@ local function readMode()
 			local mode = text:match("[Gg]ame%s*[Mm]ode%s*:%s*(.+)")
 			if mode then
 				mode = mode:gsub("[!%.%s]+$", "")
-				-- skip countdown text like "Game mode: 2" or "Game mode: 0:05" - a real mode is a word
 				local isCountdown = mode:find("%d") or not mode:find("%a%a%a")
 				if mode ~= "" and not isCountdown then
-					if labelShown(obj) then return mode, true end -- prefer the one on screen right now
+					if labelShown(obj) then return mode, true end
 					fallback = fallback or mode
 				end
 			end
@@ -1221,7 +1190,6 @@ local function readMode()
 	return fallback, false
 end
 
--- A new round = the "Game mode: X" banner pops up (or RoundInfo's mode changes)
 local function newRound(mode)
 	if Round.started then
 		table.insert(Round.history, {number = Round.number, mode = currentMode, map = Round.lastMap, length = os.clock() - Round.started})
@@ -1230,20 +1198,20 @@ local function newRound(mode)
 	Round.number += 1
 	Round.started = os.clock()
 	Round.byMode[mode] = (Round.byMode[mode] or 0) + 1
-	Round.lastMap = Round.map -- remembered for the history line when this round ends
+	Round.lastMap = Round.map
 end
 
 task.spawn(function()
 	local bannerWasShown, lastRoundAt, lastInfoMode = false, 0, nil
 	while alive do
 		local screenMode, shown = readMode()
-		local mode = Round.infoMode or screenMode -- RoundInfo wins if it has a mode value
+		local mode = Round.infoMode or screenMode
 		local startedRound = false
 		if mode and shown and not bannerWasShown and os.clock() - lastRoundAt > 10 then
-			startedRound = true -- banner just appeared
+			startedRound = true
 		elseif Round.infoMode and lastInfoMode ~= nil
 			and (Round.infoMode .. "|" .. (Round.map or "")) ~= lastInfoMode then
-			startedRound = true -- RoundInfo switched mode or map
+			startedRound = true
 		end
 		bannerWasShown = shown
 		if Round.infoMode then lastInfoMode = Round.infoMode .. "|" .. (Round.map or "") end
@@ -1259,12 +1227,11 @@ task.spawn(function()
 		task.wait(1)
 	end
 end)
-end -- Game Mode + Round Info
+end
 
 ---------------------------------------------------------------- Main: Parkour Reward
 MainTab:Section("Parkour Reward")
 
--- Turning this on (or loading a config slot that has it on) tweens you to Parkour Reward
 MainTab:Toggle({Name = "Auto Tween To Parkour Reward", Flag = "AutoParkour", Callback = function(v)
 	if not v then return end
 	task.spawn(function()
@@ -1282,8 +1249,7 @@ end})
 ---------------------------------------------------------------- Main: Platform
 MainTab:Section("Platform")
 
--- Platform: a 4x4 pad that only exists on your screen (client-sided)
-local WIN_SPOT = Vector3.new(-72.8, 139.7, 1.5) -- your position when standing there
+local WIN_SPOT = Vector3.new(-72.8, 139.7, 1.5)
 local winPad
 
 local function removeWinPad()
@@ -1297,7 +1263,6 @@ winToggle = MainTab:Toggle({Name = "Platform", Flag = "WinPad", Callback = funct
 	winPad = Instance.new("Part")
 	winPad.Name = "VitalXWinPad"
 	winPad.Size = Vector3.new(4, 1, 4)
-	-- the spot is your character's center, about 3 studs above your feet, so the pad's top sits there
 	winPad.Position = WIN_SPOT - Vector3.new(0, 3.5, 0)
 	winPad.Anchored = true
 	winPad.CanCollide = true
@@ -1307,7 +1272,6 @@ winToggle = MainTab:Toggle({Name = "Platform", Flag = "WinPad", Callback = funct
 	winPad.Parent = workspace
 end})
 
--- Tweens you on top of the platform (turns it on first if it's off)
 local function teleportToWin()
 	if not winPad then
 		winToggle.Set(true)
@@ -1315,7 +1279,6 @@ local function teleportToWin()
 		while not winPad and os.clock() - t0 < 1 do task.wait() end
 	end
 	if not winPad then return end
-	-- tween onto the top of the platform (same speed as the other teleports)
 	tweenTo(winPad.Position + Vector3.new(0, winPad.Size.Y / 2 + 3, 0))
 end
 
@@ -1336,7 +1299,7 @@ for _, spot in ipairs(spots) do
 end
 
 ---------------------------------------------------------------- Teleports: Click Teleport
-do -- Hold the key and left-click anywhere in the world to tween there
+do
 TP:Section("Click Teleport")
 local clickTp = false
 local clickKey = Enum.KeyCode.Z
@@ -1350,31 +1313,24 @@ TP:Keybind({
 })
 local mouse = LocalPlayer:GetMouse()
 track(UserInputService.InputBegan:Connect(function(input, overUI)
-	if not clickTp or overUI then return end -- overUI = you clicked a menu/button, not the world
+	if not clickTp or overUI then return end
 	if input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
 	if not UserInputService:IsKeyDown(clickKey) then return end
 	local hit = mouse.Hit
 	if not hit then return end
-	tweenTo(hit.Position + Vector3.new(0, 3, 0)) -- land standing on top of what you clicked
+	tweenTo(hit.Position + Vector3.new(0, 3, 0))
 end))
-end -- Click Teleport
+end
 
 ---------------------------------------------------------------- Teleports: Maps
-do -- (do/end keeps these variables out of the 200-local limit)
--- Good spots on each map, split by game mode. Add yours like this (get positions with Tools > Copy Position):
---   {"Map Name", "Spot Name", Vector3.new(x, y, z)},
+do
 local mapSpots = {
 	["Infection"] = {
-		-- {"Map Name", "Hiding Spot", Vector3.new(0, 0, 0)},
 		{"School", "Spot 1", Vector3.new(-72.2, 120.3, 2.2)},
 		{"Last Stop Gas", "Map Center", "center"},
 	},
-	["No Jump"] = {
-		-- {"Map Name", "Safe Spot", Vector3.new(0, 0, 0)},
-	},
+	["No Jump"] = {},
 	["Time Bomb"] = {
-		-- {"Map Name", "Far Corner", Vector3.new(0, 0, 0)},
-		-- "center" = found live: the middle of that map, but only while it's the map being played
 		{"Brain Pit", "Map Center", "center"},
 		{"Crimson Keep", "Map Center", "center"},
 		{"Crimson Paths", "Map Center", "center"},
@@ -1390,7 +1346,6 @@ local mapSpots = {
 	},
 }
 
--- Finds the loaded map model in workspace by name and returns a spot standing on its floor near the middle
 local function mapCenter(mapName)
 	local model
 	for _, d in ipairs(workspace:GetDescendants()) do
@@ -1398,7 +1353,6 @@ local function mapCenter(mapName)
 	end
 	if not model then return nil end
 	local cf, size = model:GetBoundingBox()
-	-- drop a ray from the top of the map down through the middle, land on the first floor it hits
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Include
 	params.FilterDescendantsInstances = {model}
@@ -1415,9 +1369,7 @@ TP:Button("Teleport To Map", function()
 	end
 end)
 
--- the list below the category picker gets rebuilt whenever the category changes
 local mapList
--- Spots you save from the menu live in VitalX/mapspots.json: { ["Infection"] = { {map, spot, x, y, z}, ... } }
 local CUSTOM_SPOTS_FILE = FOLDER .. "/mapspots.json"
 local customSpots = readJSON(CUSTOM_SPOTS_FILE) or {}
 
@@ -1426,7 +1378,6 @@ local function rebuildMaps(category)
 	for _, c in ipairs(mapList:GetChildren()) do
 		if c:IsA("GuiObject") then c:Destroy() end
 	end
-	-- built-in spots + the ones you saved from the menu (marked ★), grouped by map name
 	local list = {}
 	for _, s in ipairs(mapSpots[category] or {}) do table.insert(list, s) end
 	for _, s in ipairs(customSpots[category] or {}) do
@@ -1449,7 +1400,7 @@ local function rebuildMaps(category)
 	local lastMap
 	for i, s in ipairs(list) do
 		local mapName, spotName, pos = s[1], s[2], s[3]
-		if mapName ~= lastMap then -- small map name header
+		if mapName ~= lastMap then
 			lastMap = mapName
 			local isCurrent = Round.map and Round.map:lower() == mapName:lower()
 			new("TextLabel", {
@@ -1504,7 +1455,6 @@ mapList = new("Frame", {
 })
 rebuildMaps("Infection")
 
--- Save your own spots: type a map + spot name, stand there, press Save. Goes in the mode picked above.
 local newMapName, newSpotName = "", ""
 TP:Input({Name = "Map Name", Placeholder = "blank = current map", Callback = function(t) newMapName = t end})
 TP:Input({Name = "Spot Name", Placeholder = "e.g. Rooftop", Callback = function(t) newSpotName = t end})
@@ -1513,7 +1463,7 @@ TP:Button("Save Spot Here (to picked mode)", function()
 	if not root then Notify("Your character isn't loaded", 3) return end
 	local mapName = newMapName:gsub("^%s+", ""):gsub("%s+$", "")
 	local spotName = newSpotName:gsub("^%s+", ""):gsub("%s+$", "")
-	if mapName == "" then mapName = Round.map or "" end -- blank = the map you're on (from RoundInfo)
+	if mapName == "" then mapName = Round.map or "" end
 	if mapName == "" then Notify("Type a Map Name first", 3) return end
 	local cat = mapCategory.Get()
 	customSpots[cat] = customSpots[cat] or {}
@@ -1535,7 +1485,6 @@ TP:Button("Delete Last Saved Spot (picked mode)", function()
 	Notify("Deleted " .. removed[1] .. " > " .. removed[2], 3)
 end)
 
--- Follow the game: when the mode changes, jump to that category (Hot Potato = Time Bomb)
 local function categoryFor(mode)
 	mode = mode:lower()
 	if mode:find("infect") then return "Infection" end
@@ -1550,7 +1499,7 @@ task.spawn(function()
 			local cat = categoryFor(currentMode)
 			if cat and mapCategory.Get() ~= cat then mapCategory.Set(cat) end
 		end
-		if Round.map ~= lastMap then -- re-mark the current map in the list
+		if Round.map ~= lastMap then
 			lastMap = Round.map
 			rebuildMaps(mapCategory.Get())
 		end
@@ -1558,16 +1507,15 @@ task.spawn(function()
 	end
 end)
 
-end -- Maps
+end
 
 ---------------------------------------------------------------- Teleports: Players
-do -- Players list, Tag All and Spectate (do/end keeps these variables out of the 200-local limit)
+do
 TP:Section("Players")
 
-local selectedPlayer -- Player instance picked in the list
+local selectedPlayer
 local playerButtons = {}
 
--- Scrollable list of everyone in the server (updates when people join/leave)
 local listItem = TP:_item(150)
 local playerList = new("ScrollingFrame", {
 	Position = UDim2.new(0, 6, 0, 6), Size = UDim2.new(1, -12, 1, -12), BackgroundTransparency = 1,
@@ -1610,7 +1558,6 @@ for _, plr in ipairs(Players:GetPlayers()) do addPlayer(plr) end
 track(Players.PlayerAdded:Connect(addPlayer))
 track(Players.PlayerRemoving:Connect(removePlayer))
 
--- Instant teleport (no tween), lands just behind them
 TP:Button("Teleport To Selected Player", function()
 	if not selectedPlayer or not selectedPlayer.Parent then
 		Notify("Pick a player from the list first", 3) return
@@ -1619,15 +1566,11 @@ TP:Button("Teleport To Selected Player", function()
 	local theirRoot = selectedPlayer.Character and selectedPlayer.Character:FindFirstChild("HumanoidRootPart")
 	if not root then Notify("Your character isn't loaded", 3) return end
 	if not theirRoot then Notify(selectedPlayer.DisplayName .. " has no character right now", 3) return end
-	if currentTween then currentTween:Cancel() end
-	root.Anchored = false
-	root.AssemblyLinearVelocity = Vector3.zero
-	root.CFrame = theirRoot.CFrame * CFrame.new(0, 0, 3)
-	Notify("Teleported to " .. selectedPlayer.DisplayName, 3)
+	slowTweenTo(theirRoot.Position + theirRoot.CFrame.LookVector * -3)
+	Notify("Teleporting to " .. selectedPlayer.DisplayName, 3)
 end)
 
 ---------------------------------------------------------------- Main: Player Tour
--- Instantly teleports you directly onto every other player in the server, one after another
 MainTab:Section("Player Tour")
 
 local tourDelay = 2
@@ -1638,7 +1581,7 @@ tourToggle = MainTab:Toggle({Name = "Tag All", Callback = function(v)
 	touring = v
 	tourRun += 1
 	if not v then return end
-	local run = tourRun -- so flicking it on/off never leaves two tours running
+	local run = tourRun
 	task.spawn(function()
 		local list = {}
 		for _, plr in ipairs(Players:GetPlayers()) do
@@ -1656,14 +1599,12 @@ tourToggle = MainTab:Toggle({Name = "Tag All", Callback = function(v)
 			local root = getRoot()
 			local theirRoot = plr.Parent and plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
 			if root and theirRoot then
-				if currentTween then currentTween:Cancel() end
-				root.Anchored = false
-				root.AssemblyLinearVelocity = Vector3.zero
-				root.CFrame = theirRoot.CFrame -- directly on them
+				local tw = slowTweenTo(theirRoot.Position)
+				if tw then tw.Completed:Wait() end
 				visited += 1
 				Notify(string.format("%d/%d  %s", i, #list, plr.DisplayName), math.min(tourDelay, 3))
 				task.wait(tourDelay)
-			end -- skips anyone who left or is respawning
+			end
 		end
 		if run == tourRun and touring then
 			Notify("Done - visited " .. visited .. " player(s)", 3)
@@ -1677,7 +1618,6 @@ MainTab:Slider({
 	Callback = function(v) tourDelay = v end,
 })
 
--- Spectate: your camera follows the selected player (you don't move)
 local spectating = false
 local function stopSpectate()
 	local hum = getHumanoid()
@@ -1696,7 +1636,6 @@ spectateToggle = TP:Toggle({Name = "Spectate Selected Player", Callback = functi
 	Notify("Spectating " .. watching.DisplayName .. " (turn off to stop)", 3)
 	task.spawn(function()
 		while spectating and alive do
-			-- follow whoever is selected now, and their new character after respawns
 			if selectedPlayer ~= watching and selectedPlayer then watching = selectedPlayer end
 			if not watching.Parent then
 				Notify(watching.DisplayName .. " left the game", 3)
@@ -1712,475 +1651,10 @@ spectateToggle = TP:Toggle({Name = "Spectate Selected Player", Callback = functi
 	end)
 end})
 onUnload(stopSpectate)
-end -- Players, Tag All, Spectate
-
----------------------------------------------------------------- Button helper (used by Auto Claim Quests)
-local function pressButton(button)
-	if getconnections then
-		for _, sig in ipairs({button.MouseButton1Click, button.MouseButton1Down, button.Activated}) do
-			for _, conn in ipairs(getconnections(sig)) do conn:Fire() end
-		end
-		return true
-	elseif firesignal then
-		firesignal(button.MouseButton1Click)
-		firesignal(button.Activated)
-		return true
-	end
-	return false
 end
 
----------------------------------------------------------------- Rewards
-local Rewards = CreateTab("⭐  Rewards")
-
-local autoQuests, autoTimeRewards = false, false
-local claimInterval = 5
-
--- RewardsQuestsUI.QuestsPanel.List.QuestN.Claim
--- RewardsQuestsUI.RewardsPanel.Grid.RewardN.Card
-local function claimAll(kind)
-	local ui = PlayerGui:FindFirstChild("RewardsQuestsUI")
-	if not ui then return 0 end
-	local container, btnName
-	if kind == "quests" then
-		local panel = ui:FindFirstChild("QuestsPanel")
-		container, btnName = panel and panel:FindFirstChild("List"), "Claim"
-	else
-		local panel = ui:FindFirstChild("RewardsPanel")
-		container, btnName = panel and panel:FindFirstChild("Grid"), "Card"
-	end
-	if not container then return 0 end
-	local count = 0
-	for _, item in ipairs(container:GetChildren()) do
-		local b = item:FindFirstChild(btnName)
-		if b and b:IsA("GuiButton") and pressButton(b) then count += 1 end
-	end
-	return count
-end
-
-Rewards:Button("Claim All Quests Now", function()
-	Notify("Pressed " .. claimAll("quests") .. " quest claim buttons", 3)
-end)
-Rewards:Toggle({Name = "Auto Claim Quests", Flag = "AutoQuests", Callback = function(v) autoQuests = v end})
-Rewards:Slider({
-	Name = "Auto Claim Interval", Min = 0.5, Max = 60, Increment = 0.5, Default = 5, Suffix = "sec", Flag = "ClaimInterval",
-	Callback = function(v) claimInterval = v end,
-})
-
--- Spin wheel: teleports to the wheel, then clicks the spin spot until you're out of spins
-Rewards:Section("Spin Wheel")
-
-local SPIN_CLICK = Vector2.new(964, 922) -- SkinCrateUI.Flash (screen position, from MousePosition.lua)
-local VIM do
-	local ok, svc = pcall(function() return game:GetService("VirtualInputManager") end)
-	VIM = ok and svc or nil
-end
-
-local autoSpin, spinning = false, false
-local claimingRewards = false
-local spinDelay = 6.5 -- seconds between spins, fixed
-local maxSpins = 100
-local spinToggle
-
--- True if obj is actually showing (it and every parent visible, inside an enabled ScreenGui)
-local function isOnScreen(obj)
-	local cur = obj
-	while cur and cur ~= PlayerGui do
-		if cur:IsA("GuiObject") and not cur.Visible then return false end
-		if cur:IsA("LayerCollector") and not (cur:IsA("ScreenGui") and cur.Enabled) then return false end
-		cur = cur.Parent
-	end
-	return cur == PlayerGui
-end
-
--- True if obj is showing AND actually draws something (not an invisible overlay/effect frame)
-local function isSeeable(obj)
-	if not (obj:IsA("GuiObject") and isOnScreen(obj)) then return false end
-	if obj.BackgroundTransparency < 1 then return true end
-	if (obj:IsA("TextLabel") or obj:IsA("TextButton")) and obj.Text ~= "" and obj.TextTransparency < 1 then return true end
-	if (obj:IsA("ImageLabel") or obj:IsA("ImageButton")) and obj.Image ~= "" and obj.ImageTransparency < 1 then return true end
-	return false
-end
-
--- The spin menu counts as open only when SkinCrateUI has a real, visible panel on screen
-local function spinUIOpen()
-	local ui = PlayerGui:FindFirstChild("SkinCrateUI")
-	if not (ui and ui:IsA("ScreenGui") and ui.Enabled) then return false end
-	for _, d in ipairs(ui:GetDescendants()) do
-		if d:IsA("GuiObject") and d.AbsoluteSize.X > 150 and d.AbsoluteSize.Y > 100 and isSeeable(d) then
-			return true
-		end
-	end
-	return false
-end
-
--- All visible text labels/buttons on screen (ScreenGuis only) whose text contains `needle`
-local function findVisibleText(needle)
-	needle = needle:lower()
-	local found = {}
-	for _, gui in ipairs(PlayerGui:GetChildren()) do
-		if gui:IsA("ScreenGui") and gui.Enabled and gui ~= ScreenGui then
-			for _, d in ipairs(gui:GetDescendants()) do
-				if (d:IsA("TextLabel") or d:IsA("TextButton")) and d.TextTransparency < 1
-					and d.Text:lower():find(needle, 1, true) and isOnScreen(d) then
-					table.insert(found, d)
-				end
-			end
-		end
-	end
-	return found
-end
-
--- Center of a UI element in the same screen coordinates MousePosition.lua shows
-local function screenCenter(obj)
-	local gui = obj:FindFirstAncestorWhichIsA("ScreenGui")
-	local inset = (gui and gui.IgnoreGuiInset) and Vector2.zero or GuiService:GetGuiInset()
-	return obj.AbsolutePosition + obj.AbsoluteSize / 2 + inset
-end
-
-local function outOfSpins()
-	return #findVisibleText("no spins") > 0
-end
-
-local function clickAt(p)
-	VIM:SendMouseButtonEvent(p.X, p.Y, 0, true, game, 0)
-	task.wait(0.05)
-	VIM:SendMouseButtonEvent(p.X, p.Y, 0, false, game, 0)
-end
-
-local function runAutoSpin()
-	if spinning then return end
-	spinning = true
-
-	local function finish(msg)
-		if msg then Notify(msg, 5) end
-		spinning = false
-		if autoSpin then spinToggle.Set(false) end
-	end
-
-	if not VIM then return finish("Your executor doesn't allow VirtualInputManager") end
-
-	local wheel
-	for _, s in ipairs(spots) do
-		if s[1] == "Spin Wheel" then wheel = s[2] end
-	end
-	if not wheel then return finish("No 'Spin Wheel' teleport in the list") end
-
-	-- 0. Right after executing your character may not be loaded yet, so wait for it
-	local t0 = os.clock()
-	while autoSpin and not (getRoot() and getHumanoid()) and os.clock() - t0 < 15 do task.wait(0.2) end
-	if not autoSpin then return finish() end
-	if not getRoot() then return finish("Your character didn't load") end
-
-	-- 1. Get to the wheel and make sure we actually arrived
-	local tw = tweenTo(wheel)
-	if tw then tw.Completed:Wait() end
-
-	local function arrived()
-		local root = getRoot()
-		return root and not root.Anchored and (root.Position - wheel).Magnitude < 6
-	end
-	t0 = os.clock()
-	while autoSpin and not arrived() and os.clock() - t0 < 3 do task.wait(0.1) end
-	if not autoSpin then return finish() end
-	if not arrived() then return finish("Didn't reach the spin wheel") end
-
-	-- 2. Wait 1 second at the wheel, then start spinning
-	task.wait(1)
-	if not autoSpin then return finish() end
-
-	local menuWasOpen = Main.Visible
-	Main.Visible = false -- so the menu can't block the click
-
-	local count = 0
-	local reason
-	while autoSpin and alive do
-		if outOfSpins() then reason = "Out of spins" break end
-		if count >= maxSpins then reason = "Reached max spins" break end
-		while claimingRewards do task.wait(0.2) end -- don't click over the rewards claimer
-		if not autoSpin then break end
-		clickAt(SPIN_CLICK)
-		count += 1
-		-- wait out the spin, but watch for the "No spins!" message the whole time
-		local waitStart = os.clock()
-		while os.clock() - waitStart < spinDelay do
-			if outOfSpins() then break end
-			task.wait(0.2)
-		end
-	end
-
-	Main.Visible = menuWasOpen
-	finish((reason or "Stopped") .. " - spun " .. count .. " times")
-end
-
-spinToggle = Rewards:Toggle({
-	Name = "Auto Spin Wheel",
-	Callback = function(v)
-		autoSpin = v
-		if v then task.spawn(runAutoSpin) end
-	end,
-})
-
--- When a config slot with this turned on is loaded, Auto Spin starts by itself
-local spinOnExecute = false
-Rewards:Toggle({
-	Name = "Use All Spins On Config Load", Flag = "SpinOnExecute",
-	Callback = function(v) spinOnExecute = v end,
-})
-
-local maxSpinsInput
-maxSpinsInput = Rewards:Input({
-	Name = "Max Spins", Placeholder = "e.g. 100", Default = "100", Flag = "MaxSpins_v2",
-	Callback = function(t)
-		local n = tonumber(t)
-		if n and n >= 1 then
-			maxSpins = math.floor(n)
-		elseif maxSpinsInput then
-			maxSpinsInput.Set(tostring(maxSpins)) -- not a number: put the last good value back
-		end
-	end,
-})
-
--- Crate: while you stand at the crate, press E, then click Skip, then Collect (same spot), repeat
-Rewards:Section("Crate")
-
-local CRATE_CLICK = Vector2.new(958, 855) -- Skip and Collect are both here
-local CRATE_RANGE = 12 -- how close (studs) to the Crate spot you need to be
-local autoCrate = false
-local crateToggle
-
-local function findSpot(name)
-	for _, s in ipairs(spots) do
-		if s[1] == name then return s[2] end
-	end
-end
-
-local function nearestPrompt(pos, range)
-	local best, bestDist
-	for _, d in ipairs(workspace:GetDescendants()) do
-		if d:IsA("ProximityPrompt") and d.Enabled then
-			local holder = d.Parent
-			local p
-			if holder:IsA("BasePart") then p = holder.Position
-			elseif holder:IsA("Attachment") then p = holder.WorldPosition
-			elseif holder:IsA("Model") then p = holder:GetPivot().Position end
-			if p then
-				local dist = (p - pos).Magnitude
-				if dist < range and (not bestDist or dist < bestDist) then best, bestDist = d, dist end
-			end
-		end
-	end
-	return best
-end
-
-local function pressPrompt(prompt)
-	if fireproximityprompt then
-		fireproximityprompt(prompt)
-	else
-		VIM:SendKeyEvent(true, prompt.KeyboardKeyCode, false, game)
-		task.wait(prompt.HoldDuration + 0.1)
-		VIM:SendKeyEvent(false, prompt.KeyboardKeyCode, false, game)
-	end
-end
-
-local function waitForText(needle, timeout)
-	local t0 = os.clock()
-	while autoCrate and os.clock() - t0 < timeout do
-		if #findVisibleText(needle) > 0 then return true end
-		task.wait(0.15)
-	end
-	return false
-end
-
-local function waitTextGone(needle, timeout)
-	local t0 = os.clock()
-	while os.clock() - t0 < timeout and #findVisibleText(needle) > 0 do task.wait(0.15) end
-end
-
-local function clickHidden(p)
-	local menuWasOpen = Main.Visible
-	Main.Visible = false -- so the menu can't block the click
-	clickAt(p)
-	task.wait(0.1)
-	Main.Visible = menuWasOpen
-end
-
-local function runAutoCrate()
-	local function finish(msg)
-		if msg then Notify(msg, 5) end
-		if autoCrate then crateToggle.Set(false) end
-	end
-
-	if not VIM then return finish("Your executor doesn't allow VirtualInputManager") end
-	-- works at either crate
-	local crateSpots = {}
-	for _, name in ipairs({"Kill Effects Crate", "Skins Crate"}) do
-		local p = findSpot(name)
-		if p then table.insert(crateSpots, p) end
-	end
-	if #crateSpots == 0 then return finish("No crate teleports in the list") end
-	local function atCrate(root)
-		for _, p in ipairs(crateSpots) do
-			if (root.Position - p).Magnitude < CRATE_RANGE then return true end
-		end
-		return false
-	end
-
-	local opened, warned = 0, false
-	while autoCrate and alive do
-		local root = getRoot()
-		if not (root and atCrate(root)) then
-			if not warned then
-				Notify("Stand at a crate (use a crate teleport) and it will start", 4)
-				warned = true
-			end
-			task.wait(1)
-		else
-			warned = false
-			while claimingRewards do task.wait(0.2) end
-
-			local prompt = nearestPrompt(root.Position, 15)
-			if not prompt then return finish("No E prompt found near you") end
-			pressPrompt(prompt)
-
-			-- wait for Skip (or straight to Collect)
-			local t0, sawSomething = os.clock(), false
-			while autoCrate and os.clock() - t0 < 6 do
-				if #findVisibleText("skip") > 0 then
-					clickHidden(CRATE_CLICK)
-					sawSomething = true
-					waitForText("collect", 8)
-				end
-				if #findVisibleText("collect") > 0 then
-					task.wait(0.3)
-					clickHidden(CRATE_CLICK)
-					sawSomething = true
-					waitTextGone("collect", 3)
-					break
-				end
-				task.wait(0.15)
-			end
-
-			if not autoCrate then break end
-			if not sawSomething then
-				return finish("Crate didn't open (out of keys or money?) - opened " .. opened)
-			end
-			opened += 1
-			task.wait(0.5)
-		end
-	end
-	finish()
-end
-
-crateToggle = Rewards:Toggle({
-	Name = "Auto Open Crate",
-	Callback = function(v)
-		autoCrate = v
-		if v then task.spawn(runAutoCrate) end
-	end,
-})
-
--- Time rewards: when the gift button says CLAIM!, open it and click each ready reward
-Rewards:Section("Time Rewards")
-
-local GIFT_CLICK = Vector2.new(89, 582)
-local REWARD_CLICKS = {
-	Vector2.new(663, 421), Vector2.new(864, 420), Vector2.new(1062, 421), Vector2.new(1267, 421),
-	Vector2.new(661, 661), Vector2.new(868, 656), Vector2.new(1064, 656), Vector2.new(1264, 662),
-}
-local CLOSE_CLICK = Vector2.new(1340, 215) -- the panel's X button, clicked after claiming
-
-local function rewardsPanel()
-	local ui = PlayerGui:FindFirstChild("RewardsQuestsUI")
-	return ui and ui:FindFirstChild("RewardsPanel")
-end
-
-local function rewardsPanelOpen()
-	local panel = rewardsPanel()
-	return panel ~= nil and isOnScreen(panel)
-end
-
--- The gift button is ready when a visible "CLAIM" text is sitting on it
-local function giftReady()
-	for _, label in ipairs(findVisibleText("claim")) do
-		if (screenCenter(label) - GIFT_CLICK).Magnitude < 120 then return true end
-	end
-	return false
-end
-
--- Which of the 8 cards say "CLAIM!". If the cards have no text at all, treat all as ready.
-local function readyCards()
-	local panel = rewardsPanel()
-	local grid = panel and panel:FindFirstChild("Grid")
-	local ready, anyText = {}, false
-	for i = 1, #REWARD_CLICKS do
-		local card = grid and grid:FindFirstChild("Reward" .. i)
-		ready[i] = false
-		for _, d in ipairs(card and card:GetDescendants() or {}) do
-			if d:IsA("TextLabel") or d:IsA("TextButton") then
-				anyText = true
-				if d.Text:lower():find("claim!", 1, true) then ready[i] = true end
-			end
-		end
-	end
-	if not anyText then
-		for i = 1, #REWARD_CLICKS do ready[i] = true end
-	end
-	return ready
-end
-
-local function claimTimeRewards()
-	if claimingRewards or not VIM then return 0 end
-	claimingRewards = true
-	local menuWasOpen = Main.Visible
-	Main.Visible = false
-
-	if not rewardsPanelOpen() then
-		clickAt(GIFT_CLICK)
-		local t0 = os.clock()
-		while not rewardsPanelOpen() and os.clock() - t0 < 3 do task.wait(0.1) end
-	end
-
-	local claimed = 0
-	if rewardsPanelOpen() then
-		task.wait(0.4)
-		for i, ready in ipairs(readyCards()) do
-			if ready then
-				clickAt(REWARD_CLICKS[i])
-				claimed += 1
-				task.wait(0.4)
-			end
-		end
-		if CLOSE_CLICK then clickAt(CLOSE_CLICK) end
-	end
-
-	Main.Visible = menuWasOpen
-	claimingRewards = false
-	return claimed
-end
-
-Rewards:Button("Claim Time Rewards Now", function()
-	if not VIM then Notify("Your executor doesn't allow VirtualInputManager", 4) return end
-	Notify("Clicked " .. claimTimeRewards() .. " ready rewards", 3)
-end)
-
-Rewards:Toggle({
-	Name = "Auto Claim Time Rewards", Flag = "AutoTimeRewards_v2",
-	Callback = function(v) autoTimeRewards = v end,
-})
-
-task.spawn(function()
-	while alive do
-		task.wait(claimInterval)
-		if autoQuests then claimAll("quests") end
-		if autoTimeRewards and VIM and not claimingRewards and giftReady() then
-			claimTimeRewards() -- the spin loop pauses its next click while this runs
-		end
-	end
-end)
-
----------------------------------------------------------------- Settings
----------------------------------------------------------------- Tools
-do -- (do/end keeps these variables out of the 200-local limit)
+---------------------------------------------------------------- Settings / Tools
+do
 local Tools = CreateTab("🧪  Tools")
 
 Tools:Section("Live Info")
@@ -2256,7 +1730,6 @@ Tools:Input({
 
 Tools:Section("Visuals")
 
--- Fullbright: bright daytime lighting, no fog/shadows (client only, restored when turned off)
 local savedLighting
 Tools:Toggle({Name = "Fullbright", Flag = "Fullbright", Callback = function(v)
 	if v then
@@ -2283,6 +1756,11 @@ Tools:Slider({
 })
 onUnload(function() workspace.CurrentCamera.FieldOfView = defaultFov end)
 
+Tools:Slider({
+	Name = "Slow Tween Speed", Min = 1, Max = 15, Increment = 0.5, Default = 4, Suffix = "studs/s", Flag = "SlowTweenSpeed",
+	Callback = function(v) slowTweenSpeed = v end,
+})
+
 Tools:Section("Character")
 Tools:Button("Reset Character", function()
 	local hum = getHumanoid()
@@ -2295,7 +1773,6 @@ Tools:Button("Stop Tween / Unfreeze", function()
 	Notify("Stopped", 2)
 end)
 
--- Waypoints: save spots while you play (this session only), click one to tween there
 Tools:Section("Waypoints")
 local waypointRows = {}
 Tools:Button("Save Current Position", function()
@@ -2317,7 +1794,7 @@ end -- Tools
 ---------------------------------------------------------------- Combat (loaded from GitHub)
 do
 	local COMBAT_URL = "https://raw.githubusercontent.com/lGodlyXsnipe0/vitalxx/main/Combat.lua"
-	local COMBAT_FILE = FOLDER .. "/Combat.lua" -- local fallback: workspace/VitalX/Combat.lua
+	local COMBAT_FILE = FOLDER .. "/Combat.lua"
 
 	local VX = {
 		CreateTab = CreateTab, Notify = Notify, track = track, onUnload = onUnload, new = new,
@@ -2359,9 +1836,7 @@ do
 	end
 end
 
----------------------------------------------------------------- Bite or Boom (remote features, live panel, ESP)
--- Remote names, arguments and attributes come from the decompiled client scripts of this game.
--- Own function + xpcall: no extra top-level locals, and an error here cannot stop the rest of the menu.
+---------------------------------------------------------------- Bite or Boom (remote features, live panel, ESP, farm)
 xpcall(function()
 	local GAME_ID = 10779289518
 	if game.GameId ~= GAME_ID then return end
@@ -2380,24 +1855,16 @@ xpcall(function()
 			AdminMsg = "AdminGlobal", Troll = "TrollFX", Fling = "FlingAllFX", LimitedNotice = "LimitedSkinNotice",
 		},
 		Optional = {Shutdown = true, AdminMsg = true, LimitedNotice = true, Troll = true, Fling = true, Chat = true},
-		ProductKeys = {"Speed", "Shield", "BigZombie"}, -- ShopConfig.RoundProducts / ConsoleSupport
-		ObbyButton = {"ObbyRewardButton", "Button"},     -- Workspace.ObbyRewardButton.Button (touch)
-		ObbyRewardDefault = 67,                          -- ObbyRewardTimer
-		FuseWarn = 5,                                    -- ZombieClient.blowFX
-		BaconDefaultSeconds = 600,                       -- BaconDisplayClient
-		MusicDefault = 50,                               -- RewardsQuestsClient
-		LoopSeconds = 3,        -- mine
-		ResendGuard = 10,       -- mine
-		MaxAttempts = 3,        -- mine
-		MaxHighlights = 20,     -- mine
-		WheelTimeoutFallback = 10, -- mine
-		PromptWait = 4,         -- mine
-		GroupSkinWait = 2,      -- mine
-		BoardRows = 10,         -- mine
-		ColorZombie = Color3.fromRGB(255, 70, 70),
-		ColorSurvivor = Color3.fromRGB(80, 235, 110),
-		ColorFinal = Color3.fromRGB(255, 205, 40),
-		ColorLobby = Color3.fromRGB(190, 190, 205),
+		ProductKeys = {"Speed", "Shield", "BigZombie"},
+		ObbyButton = {"ObbyRewardButton", "Button"},
+		ObbyRewardDefault = 67,
+		FuseWarn = 5,
+		BaconDefaultSeconds = 600,
+		MusicDefault = 50,
+		LoopSeconds = 3, ResendGuard = 10, MaxAttempts = 3, MaxHighlights = 20,
+		WheelTimeoutFallback = 10, PromptWait = 4, GroupSkinWait = 2, BoardRows = 10,
+		ColorZombie = Color3.fromRGB(255, 70, 70), ColorSurvivor = Color3.fromRGB(80, 235, 110),
+		ColorFinal = Color3.fromRGB(255, 205, 40), ColorLobby = Color3.fromRGB(190, 190, 205),
 	}
 
 	local R = {}
@@ -2416,6 +1883,10 @@ xpcall(function()
 	local esp, espOn, espFilter = {}, false, 1
 	local FILTERS = {"All", "Zombies", "Survivors"}
 	local hudLabel
+	local autoFarm = false
+	local panicOn, panicRange = false, 20
+	local reactiveTheme, lastThemeRole = false, nil
+	local webhookURL, webhookPulls = "", false
 
 	local function say(t, toast)
 		t = tostring(t)
@@ -2424,6 +1895,20 @@ xpcall(function()
 		if toast then Notify(t, 4) end
 	end
 	local function alert(t) if toggles.Alerts then say(t, true) end end
+
+	local function sendWebhook(title, desc, color)
+		if webhookURL == "" then return end
+		local payload = HttpService:JSONEncode({username = "Vital X",
+			embeds = {{title = title, description = desc, color = color or 0x82A0FF}}})
+		local ok, err = pcall(function()
+			local opts = {Url = webhookURL, Method = "POST", Headers = {["Content-Type"] = "application/json"}, Body = payload}
+			if syn and syn.request then syn.request(opts)
+			elseif http_request then http_request(opts)
+			elseif request then request(opts)
+			else error("no http request function available in this executor") end
+		end)
+		if not ok then warn("[VX] webhook failed: " .. tostring(err)) end
+	end
 
 	local function resetClaims()
 		table.clear(attempts)
@@ -2453,7 +1938,7 @@ xpcall(function()
 		if h > 0 then return string.format("%d:%02d:%02d", h, m, sec) end
 		return string.format("%d:%02d", m, sec)
 	end
-	local function nextPlaytime() -- nil unknown, 0 claimable, else seconds; second value = cash of that reward
+	local function nextPlaytime()
 		if not RQC then return nil end
 		local joined = LP:GetAttribute("JoinTime")
 		if type(joined) ~= "number" then return nil end
@@ -2499,6 +1984,23 @@ xpcall(function()
 		local root = getRoot()
 		if root then root.Anchored = false end
 		return root
+	end
+	local function sessionPlaytime()
+		local start = LP:GetAttribute("Stat_SessionStart")
+		return (LP:GetAttribute("Stat_Playtime") or 0) + (type(start) == "number" and workspace:GetServerTimeNow() - start or 0)
+	end
+	local function playtimeText(s)
+		s = math.floor(s)
+		local h, m = s // 3600, s % 3600 // 60
+		return h > 0 and (h .. "h " .. m .. "m") or (m .. "m")
+	end
+	local function roleCounts()
+		local s, z, f = 0, 0, 0
+		for _, p in ipairs(Players:GetPlayers()) do
+			local r = p:GetAttribute("Role")
+			if r == "Survivor" then s += 1 elseif r == "Zombie" then z += 1 elseif r == "Final" then f += 1 end
+		end
+		return s, z, f
 	end
 
 	------------------------------------------------------------ remotes / configs
@@ -2548,7 +2050,6 @@ xpcall(function()
 		hl.OutlineTransparency = 0
 		hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
 		hl.Parent = guiParent
-
 		local bb = Instance.new("BillboardGui")
 		bb.Name = "VXLabel"
 		bb.Adornee = head
@@ -2556,7 +2057,6 @@ xpcall(function()
 		bb.Size = UDim2.fromOffset(230, 38)
 		bb.StudsOffset = Vector3.new(0, 2.6, 0)
 		bb.Parent = guiParent
-
 		local tl = Instance.new("TextLabel")
 		tl.Size = UDim2.fromScale(1, 1)
 		tl.BackgroundTransparency = 1
@@ -2608,7 +2108,7 @@ xpcall(function()
 			if type(fuse) == "number" then
 				fuseTxt = "  fuse " .. math.floor(fuse) .. ((e.zombie and fuse <= CFG.FuseWarn) and " !" or "")
 			end
-			local bites = e.plr:GetAttribute("RoundBites") -- InfectedVSClient
+			local bites = e.plr:GetAttribute("RoundBites")
 			local bitesTxt = (e.zombie and type(bites) == "number") and ("  bites " .. bites) or ""
 			local tag = e.role or (e.training and (e.zombie and "Zombie (training)" or "Training")) or "Lobby"
 			o.tl.Text = string.format("%s [%s]%s%s%s%s", e.plr.Name, tostring(tag),
@@ -2689,23 +2189,6 @@ xpcall(function()
 		end
 		return #parts > 0 and table.concat(parts, ", ") or "-"
 	end
-	local function sessionPlaytime()
-		local start = LP:GetAttribute("Stat_SessionStart")
-		return (LP:GetAttribute("Stat_Playtime") or 0) + (type(start) == "number" and workspace:GetServerTimeNow() - start or 0)
-	end
-	local function playtimeText(s)
-		s = math.floor(s)
-		local h, m = s // 3600, s % 3600 // 60
-		return h > 0 and (h .. "h " .. m .. "m") or (m .. "m")
-	end
-	local function roleCounts()
-		local s, z, f = 0, 0, 0
-		for _, p in ipairs(Players:GetPlayers()) do
-			local r = p:GetAttribute("Role")
-			if r == "Survivor" then s += 1 elseif r == "Zombie" then z += 1 elseif r == "Final" then f += 1 end
-		end
-		return s, z, f
-	end
 	local function extraText()
 		local parts = {}
 		if LP:GetAttribute("ZombieWaiting") == true then
@@ -2744,6 +2227,8 @@ xpcall(function()
 		if cash and not cashStart then cashStart = cash end
 		local gain = (cash and cashStart) and (cash - cashStart) or nil
 		local cashTxt = LP:GetAttribute("InfiniteCash") and "inf" or (cash and tostring(cash) or "?")
+		local played = sessionPlaytime()
+		local cph = (cash and cashStart and played > 10) and math.floor((cash - cashStart) / played * 3600) or nil
 
 		local pt, ptCash = nextPlaytime()
 		local ptTxt = pt == nil and "?" or (pt == 0 and "CLAIM" or fmtT(pt))
@@ -2766,14 +2251,14 @@ xpcall(function()
 				LP:GetAttribute("Training") == true and " (Training)" or ""),
 			string.format("%s | %s | CD %s", tostring(roundValue("Status") or ""), tostring(roundValue("Event") or ""),
 				tostring(roundValue("Countdown") or "")),
-			string.format("S%d Z%d F%d | Win %s | Cash %s%s | Streak %s", s, z, f, tostring(roundValue("WinTeam") or "-"),
-				cashTxt, gain and string.format(" (%+d)", gain) or "", tostring(LP:GetAttribute("Stat_WinStreak") or 0)),
+			string.format("S%d Z%d F%d | Win %s | Cash %s%s | Cash/hr ~%s", s, z, f, tostring(roundValue("WinTeam") or "-"),
+				cashTxt, gain and string.format(" (%+d)", gain) or "", cph and tostring(cph) or "?"),
 			string.format("Spins %d | Revive %s | VIP %s | Boost %s%% | Jumpscares %s", wheelSpinsNow(),
 				tostring(LP:GetAttribute("ReviveCredits") or 0), LP:GetAttribute("Pass_VIP") == true and "yes" or "no",
 				tostring(LP:GetAttribute("FriendBoost") or 0), tostring(LP:GetAttribute("JumpscareCharges") or 0)),
 			string.format("Wins %s | Deaths %s | Bites %s%s | Played %s", tostring(winsValue()),
 				tostring(LP:GetAttribute("Stat_Deaths") or 0), tostring(LP:GetAttribute("Stat_Bites") or 0),
-				type(myBites) == "number" and (" (round " .. myBites .. ")") or "", playtimeText(sessionPlaytime())),
+				type(myBites) == "number" and (" (round " .. myBites .. ")") or "", playtimeText(played)),
 			string.format("Playtime %s | Quests reset %s | Obby %s", ptTxt, qrTxt, obTxt),
 			"Quests: " .. questText(),
 			dailyText(),
@@ -2808,7 +2293,7 @@ xpcall(function()
 					if toggles.AutoRevive and credits > 0 then
 						if os.clock() - lastReviveSend < 0.8 then return end
 						lastReviveSend = os.clock()
-						remote:FireServer("UseCredit") -- never "Buying"
+						remote:FireServer("UseCredit")
 						revivePending = true
 						say("Revive offered, UseCredit sent (" .. credits .. " credits)")
 						task.delay(tonumber(secs) or 8, function()
@@ -2848,9 +2333,17 @@ xpcall(function()
 		elseif key == "Skins" or key == "KillFx" then
 			track(remote.OnClientEvent:Connect(function(kind, id, dup, cash)
 				if kind == "Won" then
+					local cfg = key == "Skins" and SkinsCfg or KillFxCfg
 					say(string.format("Won %s: %s%s", key == "Skins" and "skin" or "kill effect",
-						itemName(key == "Skins" and SkinsCfg or KillFxCfg, id),
-						dup and (" (duplicate, +$" .. tostring(cash or 0) .. ")") or " (NEW)"))
+						itemName(cfg, id), dup and (" (duplicate, +$" .. tostring(cash or 0) .. ")") or " (NEW)"))
+					if webhookPulls and not dup then
+						local item = cfg and cfg.ById and cfg.ById[id]
+						local rarity = item and item.rarity
+						if rarity == "Legendary" or rarity == "Secret" then
+							sendWebhook("Rare pull!", string.format("**%s** got **%s** (%s, %s)",
+								LP.Name, itemName(cfg, id), rarity, key == "Skins" and "Skin" or "Kill Effect"), 0xFFD700)
+						end
+					end
 				end
 			end))
 		elseif key == "SkinCrate" then
@@ -2903,7 +2396,7 @@ xpcall(function()
 			track(remote.OnClientEvent:Connect(function(text)
 				if type(text) == "string" then say("Limited stand: " .. text) end
 			end))
-		elseif key == "Troll" then -- listen only
+		elseif key == "Troll" then
 			track(remote.OnClientEvent:Connect(function(kind, a, b, c, d)
 				if kind == "NukeWarn" and typeof(c) == "Vector3" then
 					alert((b and "You" or tostring(a)) .. " launched a NUKE, impact in about " .. tostring(tonumber(d) or 4.5) .. "s")
@@ -2911,7 +2404,7 @@ xpcall(function()
 					alert(tostring(a) .. " jumpscared you")
 				end
 			end))
-		elseif key == "Fling" then -- listen only
+		elseif key == "Fling" then
 			track(remote.OnClientEvent:Connect(function(name, isMe)
 				alert((isMe and "You" or tostring(name)) .. " used FLING ALL")
 			end))
@@ -3175,13 +2668,14 @@ xpcall(function()
 	end
 	local function voteNext()
 		if not inLobby() then say("Voting is lobby-only", true) return end
-		local hrp = freeRoot()
+		local hrp = getRoot()
 		if not hrp then say("Character not found", true) return end
 		local opts = voteOptions()
 		if #opts == 0 then say("No vote pads found in workspace.MapVote", true) return end
 		voteCursor = voteCursor % #opts + 1
 		local o = opts[voteCursor]
-		hrp.CFrame = o.pad.CFrame * CFrame.new(0, o.pad.Size.Y / 2 + 3, 0)
+		local tw = slowTweenTo(o.pad.Position + Vector3.new(0, o.pad.Size.Y / 2 + 3, 0))
+		if tw then tw.Completed:Wait() end
 		task.wait(1.2)
 		local mine = LP:GetAttribute("MapVote")
 		local desc = tostring(o.map) .. (o.mode and ("/" .. modeName(o.mode)) or "")
@@ -3289,8 +2783,8 @@ xpcall(function()
 		end
 	end
 
-	------------------------------------------------------------ the tab
-	local BB = CreateTab("🧟  Bite or Boom")
+	------------------------------------------------------------ the tab (lives under "Rewards", no Bite or Boom tab of its own)
+	local BB = CreateTab("⭐  Rewards")
 
 	BB:Section("Live")
 	local hudItem = BB:_item(0)
@@ -3320,6 +2814,22 @@ xpcall(function()
 	autoToggle("Auto Obby Reward (unverified)", "AutoObby")
 	autoToggle("Alerts (role / events / own fuse)", "Alerts")
 
+	BB:Section("Full Auto Farm")
+	BB:Toggle({Name = "Full Auto Farm (flips on every auto above)", Flag = "BB_FullAuto", Callback = function(v)
+		autoFarm = v
+		if v then
+			toggles.AutoDaily, toggles.AutoPlaytime, toggles.AutoQuests = true, true, true
+			toggles.AutoObby, toggles.AutoWheel, toggles.AutoRevive = true, true, true
+			resetClaims()
+			say("Full Auto Farm on", true)
+		end
+	end})
+	BB:Button("Claim Everything Right Now", safe(function()
+		resetClaims()
+		claimPass()
+		say("Sent every claim that's ready right now", true)
+	end))
+
 	BB:Section("ESP")
 	BB:Toggle({Name = "ESP (role / hp / fuse / bites / dist)", Flag = "BB_ESP", Callback = function(v)
 		espOn = v
@@ -3327,6 +2837,19 @@ xpcall(function()
 	end})
 	BB:Choice({Name = "ESP Filter", Options = FILTERS, Default = "All", Flag = "BB_ESPFilter",
 		Callback = function(v) espFilter = table.find(FILTERS, v) or 1 end})
+
+	BB:Section("Panic Escape (moves only you)")
+	BB:Toggle({Name = "Panic Escape (Survivor only)", Flag = "BB_Panic", Callback = function(v) panicOn = v end})
+	BB:Slider({Name = "Trigger Range", Min = 5, Max = 50, Increment = 1, Default = 20, Suffix = "studs", Flag = "BB_PanicRange",
+		Callback = function(v) panicRange = v end})
+
+	BB:Section("Reactive Theme")
+	BB:Toggle({Name = "Change Menu Color By Your Role", Flag = "BB_ReactiveTheme", Callback = function(v) reactiveTheme = v end})
+
+	BB:Section("Discord Webhook (sends only to the URL you give it)")
+	BB:Input({Name = "Webhook URL", Placeholder = "https://discord.com/api/webhooks/...", Flag = "BB_Webhook",
+		Callback = function(t) webhookURL = t:gsub("^%s+", ""):gsub("%s+$", "") end})
+	BB:Toggle({Name = "Alert On Legendary/Secret Pulls", Flag = "BB_WebhookPulls", Callback = function(v) webhookPulls = v end})
 
 	BB:Section("Actions")
 	BB:Button("Toggle AFK flag (lobby only)", safe(toggleAfk))
@@ -3356,7 +2879,7 @@ xpcall(function()
 		BB:Button("Use " .. key, safe(function() useProduct(key) end))
 	end
 
-	------------------------------------------------------------ start
+	------------------------------------------------------------ background loops
 	for key, name in pairs(CFG.Remotes) do task.spawn(loadRemote, key, name) end
 	task.spawn(loadConfigs)
 	task.spawn(function()
@@ -3382,6 +2905,52 @@ xpcall(function()
 		local ri = RS:WaitForChild("RoundInfo", 15)
 		local ph = ri and ri:WaitForChild("Phase", 15)
 		if ph and alive then track(ph.Changed:Connect(function(v) alert("Phase: " .. tostring(v)) end)) end
+	end)
+	task.spawn(function() -- Panic Escape
+		local lastPanic = 0
+		while alive do
+			task.wait(0.5)
+			if panicOn and LP:GetAttribute("Role") == "Survivor" and os.clock() - lastPanic > 5 then
+				local root = getRoot()
+				if root then
+					local best
+					for _, plr in ipairs(Players:GetPlayers()) do
+						if plr ~= LP and plr:GetAttribute("Role") == "Zombie" then
+							local ch = plr.Character
+							local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+							if hrp then
+								local d = (hrp.Position - root.Position).Magnitude
+								if not best or d < best then best = d end
+							end
+						end
+					end
+					if best and best <= panicRange then
+						local safeSpot
+						for _, s in ipairs(spots) do if s[1] == "Safe Spot" then safeSpot = s[2] end end
+						if safeSpot then
+							lastPanic = os.clock()
+							tweenTo(safeSpot)
+							say("Panic Escape: a zombie got within " .. math.floor(best) .. " studs, teleporting to Safe Spot", true)
+						end
+					end
+				end
+			end
+		end
+	end)
+	task.spawn(function() -- Reactive Theme
+		while alive do
+			task.wait(0.5)
+			if reactiveTheme then
+				local role = LP:GetAttribute("Role")
+				if role ~= lastThemeRole then
+					lastThemeRole = role
+					if role == "Zombie" then setAccent(Color3.fromRGB(255, 70, 70))
+					elseif role == "Survivor" then setAccent(Color3.fromRGB(80, 235, 110))
+					elseif role == "Final" then setAccent(Color3.fromRGB(255, 205, 40))
+					else setAccent(Color3.fromRGB(130, 90, 255)) end
+				end
+			end
+		end
 	end)
 end, function(e)
 	warn("[VitalX] Bite or Boom tab failed: " .. tostring(e))
@@ -3425,9 +2994,8 @@ Settings:Toggle({Name = "Auto Rejoin If Kicked", Flag = "AutoRejoin", Callback =
 Settings:Button("Rejoin", rejoin)
 Settings:Button("Server Hop", serverHop)
 
--- Auto Server Hop: moves you to a different server every X seconds
 local autoHop = false
-local HOP_MIN_SECONDS = 15 -- lower than this and Roblox starts refusing the teleports / server list
+local HOP_MIN_SECONDS = 15
 local hopSeconds = 1800
 local hopStart = os.clock()
 
@@ -3443,10 +3011,10 @@ hopInput = Settings:Input({
 		local n = tonumber(t)
 		if n and n >= HOP_MIN_SECONDS then
 			hopSeconds = n
-			hopStart = os.clock() -- restart the timer with the new time
+			hopStart = os.clock()
 		elseif hopInput then
 			if n then Notify("Minimum is " .. HOP_MIN_SECONDS .. " seconds", 3) end
-			hopInput.Set(tostring(hopSeconds)) -- put the last good value back
+			hopInput.Set(tostring(hopSeconds))
 		end
 	end,
 })
@@ -3479,10 +3047,9 @@ local currentSlot = "Slot 1"
 local slotChoice
 
 local function slotPath(slot)
-	return PROFILE_DIR .. "/" .. slot:gsub(" ", "") .. ".json" -- VitalX/profiles/Slot1.json
+	return PROFILE_DIR .. "/" .. slot:gsub(" ", "") .. ".json"
 end
 
--- Saved slots get a ✓ on their button
 local function refreshSlots()
 	for _, s in ipairs(SLOTS) do
 		local saved = canFiles and isfile(slotPath(s))
@@ -3506,19 +3073,13 @@ end)
 local function loadSlot(slot)
 	local data = readJSON(slotPath(slot))
 	if not data then Notify(slot .. " is empty", 3) return end
-	data.ConfigSlot = nil -- keep the slot you picked selected
+	data.ConfigSlot = nil
 	applyFlags(data)
 	Notify("Loaded " .. slot, 3)
-	task.wait(0.3) -- let the loaded settings finish applying
-	if spinOnExecute and not autoSpin then
-		Notify("Using all your spins...", 3)
-		spinToggle.Set(true)
-	end
 end
 
 Settings:Button("Load Selected Slot", function() loadSlot(currentSlot) end)
 
--- Auto Load: remembered in its own file (not inside a slot), loaded every execute
 local AUTOLOAD_FILE = FOLDER .. "/autoload.json"
 local savedAuto = readJSON(AUTOLOAD_FILE)
 local autoLoadSlot = (savedAuto and table.find(SLOTS, savedAuto.slot)) and savedAuto.slot or "Off"
@@ -3552,7 +3113,6 @@ Settings:Keybind({
 	end,
 })
 
--- on by default on phones/tablets
 Settings:Toggle({
 	Name = "Show Menu Button (mobile)", Flag = "MenuButton", Default = UserInputService.TouchEnabled,
 	Callback = function(v) MenuButton.Visible = v end,
@@ -3560,7 +3120,6 @@ Settings:Toggle({
 
 Settings:Section("Theme")
 
--- Default 255 = the original purple
 Settings:Slider({
 	Name = "Theme Color", Min = 0, Max = 360, Increment = 1, Default = 255, Flag = "ThemeHue",
 	Callback = function(hue) setAccent(Color3.fromHSV(hue / 360, 0.65, 1)) end,
@@ -3568,8 +3127,6 @@ Settings:Slider({
 
 Settings:Section("Anti AFK")
 
--- Anti AFK: Roblox kicks you after 20 minutes idle. When it fires the "Idled" warning,
--- this sends a fake input so the timer resets.
 local antiAfk = false
 local VirtualUser do
 	local ok, svc = pcall(function() return game:GetService("VirtualUser") end)
@@ -3585,7 +3142,7 @@ track(LocalPlayer.Idled:Connect(function()
 		end)
 	else
 		local hum = getHumanoid()
-		if hum then hum:ChangeState(Enum.HumanoidStateType.Jumping) end -- fallback: jump
+		if hum then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
 	end
 end))
 
@@ -3595,7 +3152,6 @@ Settings:Section("Other")
 Settings:Button("Destroy UI", Unload)
 
 ---------------------------------------------------------------- Start
--- Every execute starts on default settings, unless an Auto Load Slot is picked in Settings.
 configLoaded = true
 
 Notify("Loaded! Press " .. TOGGLE_KEY.Name .. " to hide/show.", 5)
